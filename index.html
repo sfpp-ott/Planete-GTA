@@ -12,12 +12,14 @@ div,button{position:fixed}
 #src{left:50%;transform:translateX(-50%);bottom:4px;white-space:nowrap;font-size:10px}
 </style></head><body>
 <div id="msg">Chargement du quartier…</div><div id="joy"></div>
+<form id="rech" style="position:fixed;top:36px;left:10px;display:flex;gap:6px"><input id="lieu" placeholder="Ville, rue, monument" style="padding:9px;border:0;border-radius:8px;font:inherit"><button style="position:static;border:0;border-radius:8px;padding:9px;background:#ffc933;font:600 15px system-ui">Y aller</button></form>
 <button id="auto">Prendre la voiture</button>
 <div id="src">© OpenStreetMap · Open-Meteo</div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
 <script>
-const T=THREE,LAT=47.3660,LON=-1.1770,K=111320,KX=K*Math.cos(LAT*Math.PI/180);
+const U=new URLSearchParams(location.search),LAT=+(U.get('lat')||47.3660),LON=+(U.get('lon')||-1.1770),NOM=U.get('nom')||'Ancenis-Saint-Géréon';
+const T=THREE,K=111320,KX=K*Math.cos(LAT*Math.PI/180);
 const msg=document.getElementById('msg');
 const scene=new T.Scene(),cam=new T.PerspectiveCamera(60,innerWidth/innerHeight,.5,900);
 const rd=new T.WebGLRenderer({antialias:true});
@@ -101,7 +103,7 @@ async function quartier(){
   d.elements.forEach((e,i)=>{
     if(!e.geometry)return;const t=e.tags,p=e.geometry.map(xz);
     if(t.building)batiment(p,parseFloat(t.height)||(+t['building:levels']||(t.building==='church'?6:2))*3+1,i);
-    else if(t.highway){const petit=/foot|path|pedestrian|steps|cycle/.test(t.highway);ruban(p,petit?2.5:7,petit?pave:bitume,petit?.07:.05+Math.random()*.008);if(!petit){ruban(p,11,trottoir,.025);routes.push(p)}}
+    else if(t.highway){const petit=/foot|path|pedestrian|steps|cycle/.test(t.highway);ruban(p,petit?2.5:7,petit?pave:bitume,petit?.035:.05+Math.random()*.008);if(!petit){ruban(p,11,trottoir,.025);routes.push(p)}}
     else if(t.waterway)ruban(p,t.waterway==='river'?90:4,eau,.02);
   });
   for(const{m,p,n,u}of Object.values(lots)){const g=new T.BufferGeometry();
@@ -146,10 +148,16 @@ async function meteo(){
     if(w.precipitation>0){const v=[];for(let i=0;i<1500;i++)v.push(Math.random()*60-30,Math.random()*25,Math.random()*60-30);
       const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(v,3));
       gouttes=new T.Points(g,new T.PointsMaterial({color:neige?0xffffff:0xaecbe8,size:neige?.18:.09,transparent:true,opacity:.8}));scene.add(gouttes)}
-    msg.textContent=`Ancenis-Saint-Géréon, ${Math.round(w.temperature_2m)} °C, ${w.precipitation>0?(neige?'neige':'pluie'):'temps sec'}`;
+    msg.textContent=`${NOM}, ${Math.round(w.temperature_2m)} °C, ${w.precipitation>0?(neige?'neige':'pluie'):'temps sec'}`;
   }catch(e){msg.textContent='Météo indisponible.'}
 }
 setInterval(meteo,600000);
+const champ=document.getElementById('lieu');
+document.getElementById('rech').onsubmit=async e=>{e.preventDefault();if(!champ.value.trim())return;msg.textContent='Recherche…';
+  try{const l=await(await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(champ.value))).json();
+    if(!l[0]){msg.textContent='Lieu introuvable.';return}
+    location.search=new URLSearchParams({lat:l[0].lat,lon:l[0].lon,nom:l[0].display_name.split(',')[0]});
+  }catch(err){msg.textContent='Recherche impossible. Vérifiez la connexion.'}};
 
 let joy={x:0,y:0},keys={},enAuto=false,cap=0,vit=0;
 const j=document.getElementById('joy'),bt=document.getElementById('auto');
@@ -158,7 +166,7 @@ const bouge=e=>{const r=j.getBoundingClientRect();joy={x:lim((e.clientX-r.left-6
 j.onpointerdown=e=>{j.setPointerCapture(e.pointerId);bouge(e)};
 j.onpointermove=e=>{if(j.hasPointerCapture(e.pointerId))bouge(e)};
 j.onpointerup=j.onpointercancel=()=>joy={x:0,y:0};
-onkeydown=e=>keys[e.key]=1;onkeyup=e=>keys[e.key]=0;
+onkeydown=e=>{if(e.target!==champ)keys[e.key]=1};onkeyup=e=>keys[e.key]=0;
 bt.onclick=()=>{enAuto=!enAuto;vit=0;auto.visible=enAuto;if(perso)perso.visible=!enAuto;bt.textContent=enAuto?'Descendre':'Prendre la voiture'};
 
 const clock=new T.Clock(),vise=new T.Vector3();
