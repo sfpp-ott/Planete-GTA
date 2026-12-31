@@ -2266,31 +2266,40 @@ function addBuilding(rawPts, y0, h, tags, ignInfo, i, skipZones, castlePolys, in
   const bType = (tags.building || '').toLowerCase();
   const isChurch = /church|cathedral|chapel/.test(bType) || tags.amenity === 'place_of_worship';
   const isCastleBld = castlePolys && castlePolys.some(cp => pip(cx, cz, cp));
-  const isShed = area < 28 || h < 4.2 || /garage|shed|hut|carport|greenhouse|toilets/.test(bType);
+  const tagLevels = +(tags['building:levels'] || 0) || (ignInfo && ignInfo.levels) || 0;
+  const isPlainPied = !isChurch && !isCastleBld && (
+    tagLevels === 1 ||
+    (!tagLevels && !(ignInfo && ignInfo.hasExactHeight) && !parseFloat(tags.height) && h <= 3.75 && area <= 320 && !/apartments|commercial|retail|industrial|warehouse/.test(bType)) ||
+    (h <= 3.25 && !/apartments|commercial|industrial/.test(bType))
+  );
+  const isShed = area < 24 || h < 2.95 || /garage|shed|hut|carport|greenhouse|toilets/.test(bType);
   const isModernApt = bType === 'apartments' || (h > 11.5 && area > 220 && waterDistanceApprox(cx, cz).d > 40);
   const nearWater = waterDistanceApprox(cx, cz).d < 55;
   // Commerce strictement si taggé sur ce bâtiment OU si un nœud shop est DEDANS le polygone !
-  const hasShop = !isShed && (Boolean(tags.shop) || shopNodes.some(s => pip(s[0], s[1], pts)));
+  const hasShop = !isShed && !isPlainPied && (Boolean(tags.shop) || shopNodes.some(s => pip(s[0], s[1], pts)));
+  const wallTopH = isPlainPied ? clamp(h, 2.55, 3.35) : h;
 
   const buildFaces = ring => {
     if (isChurch) {
-      addWalls(ring, y0, h, weatheredTuffeauMat, 0, 0);
+      addWalls(ring, y0, wallTopH, weatheredTuffeauMat, 0, 0);
     } else if (isCastleBld) {
-      // Vrais bâtiments du Château d'Ancenis (Logis Renaissance en tuffeau crème + fenêtres !!)
-      addWalls(ring, y0, Math.min(3.4, h), rdcHouseMats[4], 4.0, 0);
-      if (h > 3.4) addWalls(ring, Math.max(y0, 3.4), h, tuffeauWallMat, 0, 0);
+      addWalls(ring, y0, Math.min(3.4, wallTopH), rdcHouseMats[4], 4.0, 0);
+      if (wallTopH > 3.4) addWalls(ring, Math.max(y0, 3.4), wallTopH, tuffeauWallMat, 0, 0);
     } else if (isShed) {
       const styleIdx = (hashStr(JSON.stringify(pts[0])) + i) % 3;
-      addWalls(ring, y0, h, plainWallMats[styleIdx], 0, 0);
+      addWalls(ring, y0, wallTopH, plainWallMats[styleIdx], 0, 0);
+    } else if (isPlainPied) {
+      const styleIdx = nearWater ? 4 : ((hashStr(JSON.stringify(pts[0])) + i) % 3);
+      const rdcM = rdcHouseMats[styleIdx];
+      if (y0 < wallTopH) addWalls(ring, y0, wallTopH, rdcM, 4.0, 0);
     } else {
       let styleIdx = (hashStr(JSON.stringify(pts[0])) + i) % 3;
       if (isModernApt) styleIdx = 3;
       else if (nearWater) styleIdx = 4;
       const rdcM = hasShop ? rdcShopMats[styleIdx] : rdcHouseMats[styleIdx];
-      // Travées entières (m = 12 m par texture de 4 fenêtres, ou 3 m par fenêtre sur les étages !)
-      const rdcTop = Math.min(3.4, h);
+      const rdcTop = Math.min(3.4, wallTopH);
       if (y0 < rdcTop) addWalls(ring, y0, rdcTop, rdcM, hasShop ? 0 : 4.0, 0);
-      if (h > 3.4) addWalls(ring, Math.max(y0, 3.4), h, wallMats[styleIdx], 3.0, 3.0);
+      if (wallTopH > 3.4) addWalls(ring, Math.max(y0, 3.4), wallTopH, wallMats[styleIdx], 3.0, 3.0);
     }
   };
 
@@ -2299,7 +2308,7 @@ function addBuilding(rawPts, y0, h, tags, ignInfo, i, skipZones, castlePolys, in
     if (inn.length >= 3) buildFaces(inn);
   }
   const styleIdx = isModernApt ? 3 : (nearWater ? 4 : (hashStr(JSON.stringify(pts[0])) + i) % 3);
-  addRoof(pts, inners, h, area, tags, ignInfo, styleIdx, isChurch, isCastleBld);
+  addRoof(pts, inners, wallTopH, area, tags, ignInfo, styleIdx, isChurch, isCastleBld);
 
   if (addCol && !isChurch && !isCastleBld && area >= 24 && area <= 900 && h >= 3.0 && h <= 22.0) {
     lotScanRecords.push({ pts, cx, cz, area, h, styleIdx, bType, hasShop });
@@ -5275,14 +5284,21 @@ async function loadHeightsIGN() {
     const r = await fetchTimeout(url, 9500); if (!r.ok) throw 0;
     const d = await r.json();
     for (const f of d.features || []) {
-      const pr = f.properties || {}, h = pr.hauteur || (pr.nombre_d_etages ? pr.nombre_d_etages * 3.1 : 6.2);
+      const pr = f.properties || {};
+      const levels = +pr.nombre_d_etages || 0;
+      const rawH = +pr.hauteur || (levels > 0 ? levels * 3.0 + 0.5 : 0);
       const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : (f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : []);
       for (const poly of polys) {
         const pts = poly[0].map(q => xz({ lon: q[0], lat: q[1] }));
         if (pts.length < 3) continue;
+        const area = Math.abs(polyArea(pts));
+        const fallbackH = levels === 1 ? 3.3 : (area < 175 ? 3.2 : 4.2);
+        const h = rawH > 0 ? rawH : fallbackH;
         const xs = pts.map(q => q[0]), zs = pts.map(q => q[1]);
         list.push({
-          pts, h: clamp(h, 2.6, 90),
+          pts, h: clamp(h, 2.5, 90),
+          levels,
+          hasExactHeight: rawH > 0,
           roof: pr.materiaux_de_la_toiture || '',
           nature: pr.nature || '',
           matched: false,
@@ -5470,7 +5486,8 @@ async function loadNeighborhood() {
       const pts = e.geometry.map(xz), ign = ignLookup(pts);
       const isPart = Boolean(t['building:part'] && !t.building);
       const y0 = isPart ? (parseFloat(t.min_height) || 0) : 0;
-      const h = (ign && ign.h) || parseFloat(t.height) || ((+t['building:levels'] || (t.building === 'church' ? 5 : t.building === 'apartments' ? 4 : 2)) * 3.1 + 0.7);
+      const defaultH = t.building === 'church' ? 14.0 : (t.building === 'apartments' ? 12.5 : 3.2);
+      const h = (ign && ign.h) || parseFloat(t.height) || (+t['building:levels'] ? (+t['building:levels'] * 3.0 + 0.4) : defaultH);
       addBuilding(pts, y0, clamp(h, y0 + 2.0, 90), t, ign, idx, skipZones, castlePolys, [], !isPart);
     } else if (t.building && e.type === 'relation' && e.members) {
       const outS = e.members.filter(m => m.role !== 'inner' && m.geometry).map(m => m.geometry.map(xz));
@@ -5478,7 +5495,7 @@ async function loadNeighborhood() {
       const outers = stitchWays(outS), inners = stitchWays(inS);
       for (const ring of outers) {
         const mine = inners.filter(inn => pip(inn[0][0], inn[0][1], ring));
-        const ign = ignLookup(ring), h = (ign && ign.h) || parseFloat(t.height) || ((+t['building:levels'] || 3) * 3.1 + 0.7);
+        const ign = ignLookup(ring), h = (ign && ign.h) || parseFloat(t.height) || (+t['building:levels'] ? (+t['building:levels'] * 3.0 + 0.4) : 4.2);
         addBuilding(ring, 0, clamp(h, 2.8, 90), t, ign, idx, skipZones, castlePolys, mine, true);
       }
     } else if (t.highway && e.type === 'way' && e.geometry && (!t.bridge || t.bridge === 'no')) {
