@@ -14,7 +14,7 @@ div,button{position:fixed}
 <div id="msg">Chargement du quartier…</div><div id="joy"></div>
 <form id="rech" style="position:fixed;top:36px;left:10px;display:flex;gap:6px"><input id="lieu" placeholder="Ville, rue, monument" style="padding:9px;border:0;border-radius:8px;font:inherit"><button style="position:static;border:0;border-radius:8px;padding:9px;background:#ffc933;font:600 15px system-ui">Y aller</button></form>
 <button id="auto">Prendre la voiture</button>
-<div id="src">© OpenStreetMap · Open-Meteo</div>
+<div id="src">© OpenStreetMap · IGN · Open-Meteo</div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
 <script>
@@ -84,12 +84,26 @@ function batiment(pts,h,i){
   const X=pts.map(p=>p[0]),Z=pts.map(p=>p[1]);
   bats.push({pts,a:Math.min(...X),b:Math.max(...X),c:Math.min(...Z),d:Math.max(...Z)});
 }
+const dessins=new T.Group();scene.add(dessins);
+// Photos aériennes IGN (France) ; si elles arrivent, les rues dessinées sont masquées
+function photos(){
+  const n=2**18,la=LAT*Math.PI/180,cx=Math.floor((LON+180)/360*n),cy=Math.floor((1-Math.asinh(Math.tan(la))/Math.PI)/2*n);
+  const coin=(x,y)=>xz({lon:x/n*360-180,lat:Math.atan(Math.sinh(Math.PI*(1-2*y/n)))*180/Math.PI});
+  const L=new T.TextureLoader();
+  for(let x=cx-4;x<=cx+4;x++)for(let y=cy-4;y<=cy+4;y++)
+    L.load(`https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&FORMAT=image/jpeg&TILEMATRIXSET=PM&TILEMATRIX=18&TILEROW=${y}&TILECOL=${x}`,t=>{
+      t.encoding=T.sRGBEncoding;t.anisotropy=4;
+      const[a,b]=coin(x,y),[c,d]=coin(x+1,y+1);
+      mesh(new T.PlaneGeometry(c-a,d-b).rotateX(-Math.PI/2),mat(0xffffff,{map:t}),(a+c)/2,0,(b+d)/2).castShadow=false;
+      dessins.visible=false;
+    });
+}
 function ruban(pts,l,m,y){
   const v=[];
   for(let i=1;i<pts.length;i++){const[a,b]=pts[i-1],[c,d]=pts[i],n=Math.hypot(c-a,d-b)||1,x=-(d-b)/n*l/2,z=(c-a)/n*l/2;
     v.push(a+x,y,b+z,c+x,y,d+z,a-x,y,b-z,c+x,y,d+z,c-x,y,d-z,a-x,y,b-z)}
   const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(v,3));g.computeVertexNormals();
-  mesh(g,m).castShadow=false;
+  mesh(g,m,0,0,0,dessins).castShadow=false;
 }
 const trottoir=mat(0xa9a49a,{side:2}),bitume=mat(0x55585c,{side:2}),pave=mat(0xb8ab97,{side:2}),eau=mat(0x4f7f99,{side:2});
 async function quartier(){
@@ -112,6 +126,7 @@ async function quartier(){
   lampadaires(routes);
   // départ sur la rue la plus proche du centre
   let best=1e9;for(const e of d.elements)if(e.tags.highway)for(const p of e.geometry){const[x,z]=xz(p),r=x*x+z*z;if(r<best){best=r;moi.position.set(x,0,z)}}
+  photos();
   meteo();
 }
 const dedans=(x,z)=>bats.some(b=>{if(x<b.a||x>b.b||z<b.c||z>b.d)return false;let r=false;
@@ -145,9 +160,11 @@ async function meteo(){
     ampoule.color.set(nuit?0xffe2a8:0x777777);if(halos)halos.visible=nuit;
     neige=w.snowfall>0;
     if(gouttes){scene.remove(gouttes);gouttes=null}
-    if(w.precipitation>0){const v=[];for(let i=0;i<1500;i++)v.push(Math.random()*60-30,Math.random()*25,Math.random()*60-30);
+    if(w.precipitation>0){const v=[];for(let i=0;i<1500;i++){const x=Math.random()*60-30,y=Math.random()*25,z=Math.random()*60-30;v.push(x,y,z);if(!neige)v.push(x,y+.55,z)}
       const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(v,3));
-      gouttes=new T.Points(g,new T.PointsMaterial({color:neige?0xffffff:0xaecbe8,size:neige?.18:.09,transparent:true,opacity:.8}));scene.add(gouttes)}
+      gouttes=neige?new T.Points(g,new T.PointsMaterial({color:0xffffff,size:.14,transparent:true,opacity:.8}))
+        :new T.LineSegments(g,new T.LineBasicMaterial({color:0xaecbe8,transparent:true,opacity:.45}));
+      gouttes.frustumCulled=false;scene.add(gouttes)}
     msg.textContent=`${NOM}, ${Math.round(w.temperature_2m)} °C, ${w.precipitation>0?(neige?'neige':'pluie'):'temps sec'}`;
   }catch(e){msg.textContent='Météo indisponible.'}
 }
@@ -185,7 +202,7 @@ const clock=new T.Clock(),vise=new T.Vector3();
   vise.set(p.x-Math.sin(cap)*r,enAuto?5:3,p.z-Math.cos(cap)*r);cam.position.lerp(vise,Math.min(1,dt*6));cam.lookAt(p.x,1.5,p.z);
   sol.position.set(p.x+40,80,p.z+30);sol.target.position.copy(p);
   if(gouttes){const a=gouttes.geometry.attributes.position;
-    for(let i=0;i<a.count;i++){let h=a.getY(i)-dt*(neige?2:18);a.setY(i,h<0?25:h)}
+    const pas=neige?1:2;for(let i=0;i<a.count;i+=pas){let h=a.getY(i)-dt*(neige?2:18);if(h<0)h=25;a.setY(i,h);if(!neige)a.setY(i+1,h+.55)}
     a.needsUpdate=true;gouttes.position.set(p.x,0,p.z)}
   rd.render(scene,cam);
 })();
