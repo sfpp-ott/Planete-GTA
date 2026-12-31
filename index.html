@@ -4249,8 +4249,8 @@ function emitLinearRuns(labels, stepU, seedBase, tagOffset, res, emittedLines, n
   }
   if (cur) runs.push(cur);
 
-  const minFenceLen = isRoadside ? 2.8 : (isSideLine ? 2.9 : (photoDetectMode === 2 ? 1.80 : 2.10));
-  const minHedgeLen = isRoadside ? 2.8 : (isSideLine ? 2.8 : 2.25);
+  const minFenceLen = isRoadside ? 3.2 : (isSideLine ? 3.2 : (photoDetectMode === 2 ? 1.90 : 2.45));
+  const minHedgeLen = isRoadside ? 3.2 : (isSideLine ? 3.1 : 2.60);
 
   for (const run of runs) {
     const p0 = labels[run.start], p1 = labels[run.end];
@@ -5275,27 +5275,33 @@ async function loadHeightsIGN() {
     const r = await fetchTimeout(url, 9500); if (!r.ok) throw 0;
     const d = await r.json();
     for (const f of d.features || []) {
-      const pr = f.properties || {}, h = pr.hauteur || (pr.nombre_d_etages ? pr.nombre_d_etages * 3.1 : 0);
-      if (!h) continue;
+      const pr = f.properties || {}, h = pr.hauteur || (pr.nombre_d_etages ? pr.nombre_d_etages * 3.1 : 6.2);
       const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : (f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : []);
       for (const poly of polys) {
         const pts = poly[0].map(q => xz({ lon: q[0], lat: q[1] }));
+        if (pts.length < 3) continue;
         const xs = pts.map(q => q[0]), zs = pts.map(q => q[1]);
-        list.push({ pts, h, roof: pr.materiaux_de_la_toiture || '', a: Math.min(...xs), b: Math.max(...xs), c: Math.min(...zs), d: Math.max(...zs) });
+        list.push({
+          pts, h: clamp(h, 2.6, 90),
+          roof: pr.materiaux_de_la_toiture || '',
+          nature: pr.nature || '',
+          matched: false,
+          a: Math.min(...xs), b: Math.max(...xs), c: Math.min(...zs), d: Math.max(...zs)
+        });
       }
     }
   } catch (e) {}
-  return pts => {
+  const lookup = pts => {
     if (!list.length) return null;
     const cx = pts.reduce((a, q) => a + q[0], 0) / pts.length, cz = pts.reduce((a, q) => a + q[1], 0) / pts.length;
-    for (const b of list) { if (cx < b.a || cx > b.b || cz < b.c || cz > b.d) continue; if (pip(cx, cz, b.pts)) return b; }
-    // Secours pour bâtiments en L/U dont le centroïde tombe dans la cour : teste un sommet légèrement rentré
+    for (const b of list) { if (cx < b.a || cx > b.b || cz < b.c || cz > b.d) continue; if (pip(cx, cz, b.pts)) { b.matched = true; return b; } }
     for (let k = 0; k < Math.min(3, pts.length); k++) {
       const px = pts[k][0] * 0.8 + cx * 0.2, pz = pts[k][1] * 0.8 + cz * 0.2;
-      for (const b of list) { if (px < b.a || px > b.b || pz < b.c || pz > b.d) continue; if (pip(px, pz, b.pts)) return b; }
+      for (const b of list) { if (px < b.a || px > b.b || pz < b.c || pz > b.d) continue; if (pip(px, pz, b.pts)) { b.matched = true; return b; } }
     }
     return null;
   };
+  return { lookup, list };
 }
 
 const mapCanvas = document.getElementById('minimap'), mctx = mapCanvas.getContext('2d');
@@ -5396,8 +5402,9 @@ async function loadNeighborhood() {
   }
   if (!d) { setStatus('Carte indisponible. Rechargez la page.', null, 'err'); return; }
 
-  setStatus('Lecture des hauteurs IGN…', 45);
-  const ignLookup = await loadHeightsIGN();
+  setStatus('Lecture des bâtiments & hauteurs IGN…', 45);
+  const ignData = await loadHeightsIGN();
+  const ignLookup = ignData.lookup;
 
   setStatus(IS_ANCENIS ? 'Construction de la Loire et du pont…' : 'Construction des rues et reliefs…', 65);
   for (const e of d.elements) {
@@ -5488,6 +5495,23 @@ async function loadNeighborhood() {
       }
     }
   });
+
+  // Complète avec les bâtiments IGN BD TOPO absents d'OpenStreetMap (villages / hameaux en France !)
+  if (ignData.list && ignData.list.length) {
+    let addedIgn = 0;
+    for (let k = 0; k < ignData.list.length; k++) {
+      const b = ignData.list[k];
+      if (b.matched) continue;
+      const cx = (b.a + b.b) * 0.5, cz = (b.c + b.d) * 0.5;
+      if (Math.hypot(cx, cz) > 510) continue;
+      // Double-check qu'aucun bâtiment OSM ne recouvre déjà le centre IGN
+      if (insideBuilding(cx, cz)) continue;
+      const tagGuess = { building: /église|chapelle/i.test(b.nature) ? 'church' : 'house' };
+      addBuilding(b.pts, 0, clamp(b.h, 2.8, 90), tagGuess, b, 10000 + k, skipZones, castlePolys, [], true);
+      addedIgn++;
+    }
+    if (addedIgn) console.log('Bâtiments IGN complétés:', addedIgn);
+  }
 
   for (const { m, p, n, u } of Object.values(lots)) {
     const g = new T.BufferGeometry();
