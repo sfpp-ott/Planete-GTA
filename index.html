@@ -124,9 +124,9 @@
 // 1. PARAMÈTRES, UTILITAIRES & SCÈNE (ZERO PBR / ZERO PMREM)
 // ============================================================
 const U = new URLSearchParams(location.search);
-const LAT = +(U.get('lat') || 47.3660);
-const LON = +(U.get('lon') || -1.1770);
-const NOM = U.get('nom') || 'Ancenis-Saint-Géréon';
+const LAT = +(U.get('lat') || 48.8566);
+const LON = +(U.get('lon') || 2.3522);
+const NOM = U.get('nom') || 'Paris';
 document.title = NOM + ' 3D';
 
 const T = THREE;
@@ -3957,7 +3957,7 @@ function exitHouse() {
     interiorGroup.visible = false;
     skyDome.visible = savedOutdoor.skyVis; astres.visible = savedOutdoor.astresVis;
     horizonGroup.visible = savedOutdoor.horizVis;
-    if (rainObj) rainObj.visible = true;
+    if (rainObj) rainObj.visible = Boolean(meteoData && meteoData.precipitation > 0);
     let exitD = 1.95;
     for (const cand of [1.95, 1.45, 1.05]) {
       const tx = door.wx + door.nx * cand, tz = door.wz + door.nz * cand;
@@ -4882,14 +4882,17 @@ function rebuildPhotoBarriersMeshes() {
   photoBarriersGroup.visible = showPhotoBarriers;
 }
 
+let pendingScanRemainder = false;
 function scanPhotoBarriers(onlyNearBounds = null, forceRefresh = false) {
   if (corsBlocked || photoDetectMode === 0 || !neighborhoodLoaded || !photoPixelTiles.size) return;
-  let changed = 0;
+  let changed = 0, evaluated = 0;
+  pendingScanRemainder = false;
 
-  // 1) Lots / maisons (Zones A, B, C) triés par distance au joueur
+  // 1) Lots / maisons (Zones A, B, C) triés par distance au joueur (budget borné par passe pour fluidité)
   const indices = lotScanRecords.map((h, i) => ({ i, d: Math.hypot(h.cx - moi.position.x, h.cz - moi.position.z) }));
   indices.sort((a, b) => a.d - b.d);
   const maxLots = Math.min(600, indices.length);
+  const lotBudget = forceRefresh ? 240 : 120;
   for (let k = 0; k < maxLots; k++) {
     const i = indices[k].i;
     const h = lotScanRecords[i];
@@ -4902,6 +4905,8 @@ function scanPhotoBarriers(onlyNearBounds = null, forceRefresh = false) {
       return s ? s.z : 0;
     }).join('');
     if (!forceRefresh && prev && prev.tileMask === tileMask) continue;
+    if (evaluated >= lotBudget) { pendingScanRemainder = true; break; }
+    evaluated++;
     const res = analyzeHouseFromPhotos(h, i);
     if (res) { res.tileMask = tileMask; detectedByHouse.set(i, res); changed++; }
   }
@@ -4918,22 +4923,30 @@ function scanPhotoBarriers(onlyNearBounds = null, forceRefresh = false) {
     }
     nearChunks.sort((a, b) => a.d - b.d);
     const maxChunks = Math.min(180, nearChunks.length);
+    const chunkBudget = forceRefresh ? 90 : 45;
+    let cEval = 0;
     for (let k = 0; k < maxChunks; k++) {
       const { ch, i } = nearChunks[k];
       const tileMask = getChunkTileMask(ch);
       if (tileMask === '000') continue;
       const prev = detectedRoadside.get(ch.key);
       if (!forceRefresh && prev && prev.tileMask === tileMask) continue;
+      if (cEval >= chunkBudget) { pendingScanRemainder = true; break; }
+      cEval++;
       const res = analyzeRoadsideChunk(ch, i);
       if (res) { res.tileMask = tileMask; detectedRoadside.set(ch.key, res); changed++; }
     }
   }
 
-  if (changed > 0 || forceRefresh) {
+  if (changed > 0 || (forceRefresh && !pendingScanRemainder)) {
     rebuildPhotoBarriersMeshes();
     if (!inInterior && (!onlyNearBounds || forceRefresh)) {
       setStatus(formatOutdoorStatus(), null, 'ok');
     }
+  }
+  if (pendingScanRemainder) {
+    clearTimeout(scanTimer);
+    scanTimer = setTimeout(() => scanPhotoBarriers(onlyNearBounds, forceRefresh), 130);
   }
 }
 
@@ -5216,7 +5229,7 @@ function loadBasePhotos() {
     }, () => { baseTilesLoaded++; });
   }
 }
-const fineTiles = new Map(); let lastTileKey = '';
+const fineTiles = new Map(); let lastTileKey = ''; let lastScanPos = [0, 0];
 function updateFineTiles() {
   if (!neighborhoodLoaded) return;
   const n = 2 ** 19, ll = toLL(moi.position.x, moi.position.z), la = ll.lat * Math.PI / 180;
@@ -5244,6 +5257,10 @@ function updateFineTiles() {
     if (o) { photoGroup.remove(o); o.geometry.dispose(); o.material.map.dispose(); o.material.dispose(); }
     photoPixelTiles.delete('19,' + k);
     fineTiles.delete(k);
+  }
+  if (Math.hypot(moi.position.x - lastScanPos[0], moi.position.z - lastScanPos[1]) > 55) {
+    lastScanPos = [moi.position.x, moi.position.z];
+    schedulePhotoBarrierScan(null);
   }
 }
 
@@ -5789,7 +5806,7 @@ applyLighting();
 
 (function loop() {
   requestAnimationFrame(loop);
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const dt = Math.min(clock.getDelta(), 0.033);
   frameCount++; simT += dt;
   skyUniforms.uTime.value += dt; waterUniforms.uTime.value += dt;
   updateTrafficLights(simT);
