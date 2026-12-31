@@ -152,8 +152,8 @@ rd.setSize(innerWidth, innerHeight);
 rd.shadowMap.enabled = true;
 rd.shadowMap.type = T.PCFSoftShadowMap;
 rd.outputEncoding = T.sRGBEncoding;
-rd.toneMapping = T.ACESFilmicToneMapping;
-rd.toneMappingExposure = 1.05;
+rd.toneMapping = T.NoToneMapping;
+rd.toneMappingExposure = 1.0;
 rd.domElement.className = 'main';
 document.body.prepend(rd.domElement);
 
@@ -223,16 +223,18 @@ const skyMat = new T.ShaderMaterial({
       vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.35, h));
       col = mix(col, uTop, smoothstep(0.28, 0.92, h));
       float sd = max(dot(normalize(vDir), normalize(uSunDir)), 0.0);
-      float glow = pow(sd, 9.0) * (1.0 - uNight * 0.85) * 0.42;
-      float disc = smoothstep(0.9985, 0.9994, sd) * (1.0 - uNight);
-      col += uSunColor * (glow + disc * 1.6);
+      float sunVis = (1.0 - uNight * 0.85) * (1.0 - uCloud * 0.82);
+      float glow = pow(max(sd, 0.0001), 9.0) * sunVis * 0.36;
+      float disc = smoothstep(0.9985, 0.9994, sd) * (1.0 - uNight) * (1.0 - uCloud * 0.9);
+      col += uSunColor * (glow + disc * 1.1);
       if (h > 0.04 && uCloud > 0.02) {
         vec2 uv = vDir.xz / (h + 0.22) * 1.6 + vec2(uTime * 0.008, uTime * 0.004);
         float n = fbm(uv);
-        float cMask = smoothstep(0.62 - uCloud * 0.38, 0.86 - uCloud * 0.16, n) * smoothstep(0.04, 0.24, h);
-        vec3 cCol = mix(vec3(0.95,0.96,0.99), vec3(0.16,0.20,0.28), uNight);
-        cCol = mix(cCol, uSunColor, pow(sd, 4.0) * 0.35 * (1.0 - uNight));
-        col = mix(col, cCol, cMask * (0.35 + uCloud * 0.55));
+        float cMask = smoothstep(0.60 - uCloud * 0.36, 0.86 - uCloud * 0.16, n) * smoothstep(0.04, 0.24, h);
+        vec3 cDay = mix(vec3(0.90, 0.92, 0.96), vec3(0.64, 0.69, 0.75), uCloud * 0.72);
+        vec3 cCol = mix(cDay, vec3(0.16, 0.20, 0.28), uNight);
+        cCol = mix(cCol, uSunColor, pow(max(sd, 0.0001), 4.0) * 0.25 * sunVis);
+        col = mix(col, cCol, cMask * (0.32 + uCloud * 0.52));
       }
       gl_FragColor = vec4(col, 1.0);
     }`
@@ -240,26 +242,8 @@ const skyMat = new T.ShaderMaterial({
 const skyDome = new T.Mesh(new T.SphereGeometry(1250, 32, 20), skyMat);
 scene.add(skyDome);
 
-// Environnement PMREM léger pour reflets réalistes (carrosserie, vitres, métal)
-const pmrem = new T.PMREMGenerator(rd);
-let envRT = null;
-function refreshEnv() {
-  const es = new T.Scene();
-  const top = skyUniforms.uTop.value, hor = skyUniforms.uHorizon.value;
-  const g = new T.SphereGeometry(10, 16, 12);
-  const em = new T.ShaderMaterial({
-    side: T.BackSide,
-    uniforms: { uT: { value: top }, uH: { value: hor }, uG: { value: new T.Color(skyUniforms.uNight.value > 0.5 ? 0x10141c : 0x555b4e) } },
-    vertexShader: `varying vec3 vP; void main(){ vP=normalize(position); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
-    fragmentShader: `uniform vec3 uT,uH,uG; varying vec3 vP; void main(){ vec3 c = vP.y>0.0 ? mix(uH,uT,pow(vP.y,0.7)) : mix(uH*0.7,uG,clamp(-vP.y*2.0,0.0,1.0)); gl_FragColor=vec4(c,1.0); }`
-  });
-  es.add(new T.Mesh(g, em));
-  if (envRT) envRT.dispose();
-  envRT = pmrem.fromScene(es, 0.04);
-  scene.environment = envRT.texture;
-  g.dispose(); em.dispose();
-}
-refreshEnv();
+// Pas de PMREMGenerator/scene.environment en Three.js r128 :
+// sur mobile WebGL, l'encodage RGBE fait saturer les MeshStandardMaterial en blanc pur (#FFFFFF).
 
 // Étoiles & lune
 const astres = new T.Group(); astres.visible = false; scene.add(astres);
@@ -278,8 +262,8 @@ const astres = new T.Group(); astres.visible = false; scene.add(astres);
 }
 
 // Helpers géométrie
-const stdMat = (c, o = {}) => new T.MeshStandardMaterial({ color: c, roughness: 0.85, metalness: 0.05, ...o });
 const lambMat = (c, o = {}) => new T.MeshLambertMaterial({ color: c, ...o });
+const phongMat = (c, o = {}) => new T.MeshPhongMaterial({ color: c, shininess: 10, specular: 0x161616, ...o });
 function addMesh(g, m, x = 0, y = 0, z = 0, p = scene, cast = true, recv = true) {
   const o = new T.Mesh(g, m);
   o.position.set(x, y, z);
@@ -487,27 +471,27 @@ function genStone() {
 }
 
 const slateData = genSlate(), tileData = genTiles(), stoneData = genStone(), gravelTex = genGravel();
-const roofArdoise = stdMat(0xffffff, { map: slateData.map, bumpMap: slateData.bump, bumpScale: 0.18, roughness: 0.72, side: T.DoubleSide });
-const roofTuile = stdMat(0xffffff, { map: tileData.map, bumpMap: tileData.bump, bumpScale: 0.18, roughness: 0.85, side: T.DoubleSide });
-const roofPlat = stdMat(0xffffff, { map: gravelTex, roughness: 0.92, side: T.DoubleSide });
-const stoneMat = stdMat(0xffffff, { map: stoneData.map, bumpMap: stoneData.bump, bumpScale: 0.22, roughness: 0.82, side: T.DoubleSide });
+const roofArdoise = phongMat(0xffffff, { map: slateData.map, bumpMap: slateData.bump, bumpScale: 0.18, shininess: 10, specular: 0x1a1e24, side: T.DoubleSide });
+const roofTuile = phongMat(0xffffff, { map: tileData.map, bumpMap: tileData.bump, bumpScale: 0.18, shininess: 8, specular: 0x1a1412, side: T.DoubleSide });
+const roofPlat = lambMat(0xffffff, { map: gravelTex, side: T.DoubleSide });
+const stoneMat = phongMat(0xffffff, { map: stoneData.map, bumpMap: stoneData.bump, bumpScale: 0.22, shininess: 6, specular: 0x141414, side: T.DoubleSide });
 const stoneObjMap = stoneData.map.clone(); stoneObjMap.repeat.set(2, 2); stoneObjMap.needsUpdate = true;
 const stoneObjBump = stoneData.bump.clone(); stoneObjBump.repeat.set(2, 2); stoneObjBump.needsUpdate = true;
-const stoneObjMat = stdMat(0xffffff, { map: stoneObjMap, bumpMap: stoneObjBump, bumpScale: 0.2, roughness: 0.82, side: T.DoubleSide });
+const stoneObjMat = phongMat(0xffffff, { map: stoneObjMap, bumpMap: stoneObjBump, bumpScale: 0.2, shininess: 6, specular: 0x141414, side: T.DoubleSide });
 const slateObjMap = slateData.map.clone(); slateObjMap.repeat.set(3, 3); slateObjMap.needsUpdate = true;
-const slateObjMat = stdMat(0xffffff, { map: slateObjMap, roughness: 0.72, side: T.DoubleSide });
-const concreteMat = stdMat(0xc8c7c0, { roughness: 0.86, side: T.DoubleSide });
-const darkSteelMat = stdMat(0x46505c, { roughness: 0.42, metalness: 0.55 });
-const cableMat = stdMat(0xdce2e8, { roughness: 0.35, metalness: 0.6 });
-const deckAsphaltMat = stdMat(0x3a3e44, { roughness: 0.88, side: T.DoubleSide });
-const trimMat = stdMat(0xe7dfd0, { roughness: 0.8 });
+const slateObjMat = lambMat(0xffffff, { map: slateObjMap, side: T.DoubleSide });
+const concreteMat = lambMat(0xcac8c0, { side: T.DoubleSide });
+const darkSteelMat = phongMat(0x3b4552, { shininess: 45, specular: 0x45505e, side: T.DoubleSide });
+const cableMat = phongMat(0xcbd3dc, { shininess: 60, specular: 0x7a8899 });
+const deckAsphaltMat = lambMat(0x3f434a, { side: T.DoubleSide });
+const trimMat = lambMat(0xe7dfd0);
 
 const wallMats = [], rdcMats = [];
 for (let i = 0; i < 4; i++) {
   const wm = genFacade(i, false), we = genFacade(i, true);
-  wallMats.push(stdMat(0xffffff, { map: wm, emissiveMap: we, emissive: new T.Color(0x000000), roughness: 0.82, metalness: 0.04, side: T.DoubleSide }));
+  wallMats.push(lambMat(0xffffff, { map: wm, emissiveMap: we, emissive: new T.Color(0x000000), side: T.DoubleSide }));
   const rm = genRDC(i, false), re = genRDC(i, true);
-  rdcMats.push(stdMat(0xffffff, { map: rm, emissiveMap: re, emissive: new T.Color(0x000000), roughness: 0.8, metalness: 0.05, side: T.DoubleSide }));
+  rdcMats.push(lambMat(0xffffff, { map: rm, emissiveMap: re, emissive: new T.Color(0x000000), side: T.DoubleSide }));
 }
 
 // ============================================================
@@ -515,8 +499,8 @@ for (let i = 0; i < 4; i++) {
 // ============================================================
 const waterUniforms = {
   uTime: { value: 0 },
-  uDeep: { value: new T.Color(0x1b4658) },
-  uShallow: { value: new T.Color(0x326d7d) },
+  uDeep: { value: new T.Color(0x1b5066) },
+  uShallow: { value: new T.Color(0x357a8a) },
   uSky: { value: new T.Color(0xa6cbe8) },
   uSunDir: { value: new T.Vector3(0.45, 0.55, 0.7).normalize() },
   uSunColor: { value: new T.Color(0xfff1cf) },
@@ -549,12 +533,12 @@ const waterMat = new T.ShaderMaterial({
       float hz = wave(p + vec2(0.0,e), uTime);
       vec3 N = normalize(vec3((h0 - hx)*0.16, 1.0, (h0 - hz)*0.16));
       vec3 V = normalize(cameraPosition - vWorldPos);
-      float fres = pow(1.0 - max(dot(N, V), 0.0), 3.2);
+      float fres = pow(max(1.0 - max(dot(N, V), 0.0), 0.0001), 3.2);
       vec3 base = mix(uDeep, uShallow, clamp(h0*0.18 + 0.45, 0.0, 1.0));
       vec3 skyRef = mix(uSky, vec3(0.06,0.1,0.18), uNight);
       vec3 col = mix(base, skyRef, clamp(0.18 + fres*0.65, 0.0, 0.85));
       vec3 H = normalize(normalize(uSunDir) + V);
-      float spec = pow(max(dot(N, H), 0.0), 96.0);
+      float spec = pow(max(dot(N, H), 0.0001), 96.0);
       col += uSunColor * spec * (uNight > 0.5 ? 0.45 : 1.15);
       gl_FragColor = vec4(col, 0.84);
     }`
@@ -950,7 +934,7 @@ function buildBridges(elements) {
       // === ARCHITECTURE PONT SUSPENDU (3 travées classiques : 2 portiques majeurs) ===
       const pylonFracs = totalLen > 480 ? [0.22, 0.50, 0.78] : [0.26, 0.74];
       const pylonH = 26.5; // hauteur au-dessus du tablier
-      const towerMat = stdMat(0xe5e0d4, { roughness: 0.72, metalness: 0.08 });
+      const towerMat = lambMat(0xe3ded1);
       const pierMat = stoneObjMat;
 
       // Helper : position interpolée sur l'axe
@@ -1078,7 +1062,7 @@ function buildBridges(elements) {
         const pier = addMesh(new T.BoxGeometry(width + 1.0, p.y + 2.8, 1.8), stoneObjMat, p.x, (p.y - 2.8) * 0.5, p.z, grp);
         pier.rotation.y = yaw;
       }
-      if (mainName && totalLen > 45) {
+      if (mainName && totalLen > 85) {
         const mid = samples[Math.floor(samples.length / 2)];
         pois.push({ label: mainName.slice(0, 14), fullName: mainName, x: mid.x, z: mid.z, y: mid.y, yaw: 0 });
       }
@@ -1504,11 +1488,11 @@ function buildStreetlamps(roadInfos) {
 // ============================================================
 function createCar(couleur, withLights = false) {
   const g = new T.Group();
-  const paint = new T.MeshStandardMaterial({ color: couleur, roughness: 0.24, metalness: 0.65 });
-  const glass = new T.MeshStandardMaterial({ color: 0x162230, roughness: 0.08, metalness: 0.85 });
-  const trim = new T.MeshStandardMaterial({ color: 0x1a1e24, roughness: 0.65, metalness: 0.2 });
+  const paint = phongMat(couleur, { shininess: 110, specular: 0x999999 });
+  const glass = phongMat(0x1b2a38, { shininess: 160, specular: 0xcce0f5 });
+  const trim = lambMat(0x1a1e24);
   const tireMat = lambMat(0x131517);
-  const rimMat = new T.MeshStandardMaterial({ color: 0xd0d6dc, roughness: 0.28, metalness: 0.78 });
+  const rimMat = phongMat(0xcfd5dc, { shininess: 85, specular: 0xaaaaaa });
 
   const extrude = (pts, w, m) => {
     const s = new T.Shape(pts.map(p => new T.Vector2(p[0], p[1])));
@@ -1586,7 +1570,20 @@ new T.GLTFLoader().load(
   'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r128/examples/models/gltf/Soldier.glb',
   g => {
     perso = g.scene;
-    perso.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    perso.traverse(o => {
+      if (o.isMesh) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+        if (o.material) {
+          const mats = Array.isArray(o.material) ? o.material : [o.material];
+          for (const mt of mats) {
+            mt.envMap = null;
+            if (typeof mt.metalness === 'number' && mt.metalness > 0.2) mt.metalness = 0.2;
+            mt.needsUpdate = true;
+          }
+        }
+      }
+    });
     moi.add(perso);
     mixer = new T.AnimationMixer(perso);
     for (const n of ['Idle', 'Walk', 'Run']) {
@@ -1853,8 +1850,16 @@ function renderPoiButtons() {
   const box = document.getElementById('pois');
   box.innerHTML = '';
   pois.sort((a, b) => (a.label === 'Pont' ? -1 : b.label === 'Pont' ? 1 : 0));
-  const all = [{ label: 'Centre', x: startPos.x, z: startPos.z, y: 0, yaw: 0 }, ...pois.slice(0, 4)];
-  for (const p of all) {
+  const seen = new Set(['centre']);
+  const unique = [{ label: 'Centre', x: startPos.x, z: startPos.z, y: 0, yaw: 0 }];
+  for (const p of pois) {
+    const k = p.label.toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    unique.push(p);
+    if (unique.length >= 5) break;
+  }
+  for (const p of unique) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'btn dark sm';
@@ -1863,6 +1868,7 @@ function renderPoiButtons() {
       moi.position.set(p.x, p.y, p.z);
       cap = p.yaw || 0;
       vit = 0; yawOff = 0;
+      btn.blur();
     };
     box.appendChild(btn);
   }
@@ -2029,33 +2035,33 @@ function applyLighting() {
   isNight = tName === 'Nuit';
   const isDawn = tName === 'Matin', isDusk = tName === 'Soir';
 
-  let topC, midC, horC, sunDir, sunCol, sunInt, hemiTop, hemiBot, hemiInt, exp, nightF, fogD;
+  let topC, midC, horC, sunDir, sunCol, sunInt, hemiTop, hemiBot, hemiInt, ambInt, nightF, fogD;
   if (isNight) {
     topC = 0x050a18; midC = 0x0e1c36; horC = 0x1e2e4a;
     sunDir = new T.Vector3(-0.4, 0.35, -0.8).normalize();
-    sunCol = 0x9ab8ff; sunInt = 0.25; hemiTop = 0x7b96cc; hemiBot = 0x1d2330; hemiInt = 0.58;
-    exp = 1.08; nightF = 1.0; fogD = 0.0017;
+    sunCol = 0x9ab8ff; sunInt = 0.22; hemiTop = 0x7b96cc; hemiBot = 0x1d2330; hemiInt = 0.46; ambInt = 0.10;
+    nightF = 1.0; fogD = 0.0015;
   } else if (isDusk) {
     topC = 0x1c325e; midC = 0x7f4c63; horC = 0xf09257;
     sunDir = new T.Vector3(-0.85, 0.14, 0.45).normalize();
-    sunCol = 0xff9f5a; sunInt = 1.25; hemiTop = 0xb58da3; hemiBot = 0x523f35; hemiInt = 0.72;
-    exp = 1.02; nightF = 0.35; fogD = 0.0016;
+    sunCol = 0xff9f5a; sunInt = 0.88; hemiTop = 0xb58da3; hemiBot = 0x523f35; hemiInt = 0.56; ambInt = 0.08;
+    nightF = 0.35; fogD = 0.0014;
   } else if (isDawn) {
     topC = 0x2f5f9e; midC = 0x7aa4cc; horC = 0xf3d4b8;
     sunDir = new T.Vector3(0.82, 0.24, -0.45).normalize();
-    sunCol = 0xffddb2; sunInt = 1.2; hemiTop = 0xcfe2ff; hemiBot = 0x625a4c; hemiInt = 0.78;
-    exp = 1.05; nightF = 0.08; fogD = 0.0014;
+    sunCol = 0xffddb2; sunInt = 0.82; hemiTop = 0xcfe2ff; hemiBot = 0x625a4c; hemiInt = 0.64; ambInt = 0.09;
+    nightF = 0.08; fogD = 0.0012;
   } else {
-    topC = 0x2c6eb8; midC = 0x6da6de; horC = 0xd2e4f4;
+    topC = 0x2c6eb8; midC = 0x6da6de; horC = 0xc2dcf2;
     sunDir = new T.Vector3(0.48, 0.74, 0.46).normalize();
-    sunCol = 0xfff5dc; sunInt = 1.45 * (1 - cloud * 0.42); hemiTop = 0xdcecff; hemiBot = 0x6b6454; hemiInt = 0.86;
-    exp = 1.03; nightF = 0.0; fogD = 0.0011 + cloud * 0.0006;
+    sunCol = 0xfff3d6; sunInt = 0.78 * (1 - cloud * 0.42); hemiTop = 0xdcecff; hemiBot = 0x665f50; hemiInt = 0.64 + cloud * 0.06; ambInt = 0.08 + cloud * 0.04;
+    nightF = 0.0; fogD = 0.00095 + cloud * 0.00055;
   }
 
-  const grey = new T.Color(isNight ? 0x1b2333 : 0xaeb7c2);
-  skyUniforms.uTop.value.set(topC).lerp(grey, cloud * 0.45);
-  skyUniforms.uMid.value.set(midC).lerp(grey, cloud * 0.45);
-  skyUniforms.uHorizon.value.set(horC).lerp(grey, cloud * 0.42);
+  const grey = new T.Color(isNight ? 0x1b2333 : 0x9aa6b4);
+  skyUniforms.uTop.value.set(topC).lerp(grey, cloud * 0.50);
+  skyUniforms.uMid.value.set(midC).lerp(grey, cloud * 0.48);
+  skyUniforms.uHorizon.value.set(horC).lerp(grey, cloud * 0.46);
   skyUniforms.uSunDir.value.copy(sunDir);
   skyUniforms.uSunColor.value.set(sunCol);
   skyUniforms.uCloud.value = prec > 0 ? Math.max(0.75, cloud) : cloud;
@@ -2067,13 +2073,13 @@ function applyLighting() {
   waterUniforms.uNight.value = nightF;
 
   fog.color.copy(skyUniforms.uHorizon.value);
-  fog.density = fogD + (prec > 0 ? 0.001 : 0);
+  fog.density = fogD + (prec > 0 ? 0.0008 : 0);
   scene.background.copy(fog.color);
 
   sol.color.set(sunCol); sol.intensity = sunInt;
   sol.position.copy(sunDir).multiplyScalar(140);
   hemi.color.set(hemiTop); hemi.groundColor.set(hemiBot); hemi.intensity = hemiInt;
-  rd.toneMappingExposure = exp;
+  amb.intensity = ambInt;
 
   const lightsOn = isNight || isDusk;
   for (const m of [...wallMats, ...rdcMats]) m.emissive.set(lightsOn ? 0xffffff : 0x000000);
@@ -2083,7 +2089,6 @@ function applyLighting() {
   astres.visible = isNight && cloud < 0.85;
 
   setCarLights(lightsOn);
-  refreshEnv();
 }
 
 let headlightsOn = false;
