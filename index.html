@@ -27,7 +27,7 @@ const rd=new T.WebGLRenderer({antialias:true});
 rd.setPixelRatio(Math.min(devicePixelRatio,2));rd.setSize(innerWidth,innerHeight);
 rd.shadowMap.enabled=true;rd.outputEncoding=T.sRGBEncoding;document.body.append(rd.domElement);
 onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();rd.setSize(innerWidth,innerHeight)};
-const ciel=new T.Color(0x9cc7e8);scene.background=ciel;scene.fog=new T.Fog(ciel,120,550);
+const ciel=new T.Color(0x9cc7e8);scene.background=ciel;scene.fog=new T.Fog(ciel,180,800);
 const hemi=new T.HemisphereLight(0xdfefff,0x6b6455,.8),sol=new T.DirectionalLight(0xfff0d8,.9);
 sol.castShadow=true;sol.shadow.bias=-.002;sol.shadow.mapSize.set(1024,1024);
 Object.assign(sol.shadow.camera,{left:-60,right:60,top:60,bottom:-60,far:250});
@@ -122,6 +122,46 @@ function photos(){
       dessins.visible=false;
     });
 }
+// Repères : fleuve, pont suspendu, clocher et tours de château
+const riviere=new T.MeshPhongMaterial({color:0x3f6f86,shininess:120,specular:0x99bbcc,transparent:true,opacity:.82,side:2});
+function panneau(texte,x,y,z){const c=document.createElement('canvas');c.width=512;c.height=80;const g=c.getContext('2d');
+  g.font='600 42px system-ui';g.textAlign='center';g.textBaseline='middle';g.lineWidth=7;g.strokeStyle='#000';g.strokeText(texte,256,40,500);g.fillStyle='#fff';g.fillText(texte,256,40,500);
+  const o=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(c),fog:false}));o.scale.set(19,3,1);o.position.set(x,y,z);scene.add(o)}
+function barre(a,b,e,m){const d=b.clone().sub(a),o=mesh(new T.CylinderGeometry(e,e,d.length(),6),m);
+  o.position.copy(a).addScaledVector(d,.5);o.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),d.normalize())}
+function reperes(el){
+  const pierre=mat(0xe6dcc3),ardoise=mat(0x3c4652),acier=mat(0xd5dade),pont=[],faits=[];
+  const points=e=>(e.geometry||(e.members||[]).flatMap(m=>m.geometry||[])).map(xz);
+  const centre=p=>[p.reduce((a,q)=>a+q[0],0)/p.length,p.reduce((a,q)=>a+q[1],0)/p.length];
+  const loin=(p,c)=>p.reduce((a,q)=>Math.hypot(q[0]-c[0],q[1]-c[1])>Math.hypot(a[0]-c[0],a[1]-c[1])?q:a,p[0]);
+  const tour=(x,z,l,h,toit,rond)=>{mesh(rond?new T.CylinderGeometry(l/2,l/2,h,16):new T.BoxGeometry(l,h,l),pierre,x,h/2,z);
+    mesh(new T.ConeGeometry(l*.68,toit,rond?16:4).rotateY(rond?0:Math.PI/4),ardoise,x,h+toit/2,z)};
+  for(const e of el){const t=e.tags,p=points(e);if(!p.length)continue;
+    if(t.waterway==='river')ruban(p,170,riviere,.05,scene);
+    if(t.bridge&&t.highway)pont.push(...p);
+    const eglise=t.amenity==='place_of_worship',chateau=/castle|city_gate/.test(t.historic||'');
+    if(!eglise&&!chateau)continue;
+    const c=centre(p);if(faits.some(f=>Math.hypot(f[0]-c[0],f[1]-c[1])<40))continue;faits.push(c);
+    const a=loin(p,c);
+    if(eglise){const x=c[0]+(a[0]-c[0])*.75,z=c[1]+(a[1]-c[1])*.75;tour(x,z,7,30,17);
+      barre(new T.Vector3(x,47,z),new T.Vector3(x,50,z),.12,acier);barre(new T.Vector3(x-.8,49,z),new T.Vector3(x+.8,49,z),.12,acier)}
+    else{const b=loin(p,a);for(const q of[a,b])tour(q[0],q[1],9,16,9,true)}
+    if(t.name)panneau(t.name,c[0],chateau?29:55,c[1]);
+  }
+  if(!pont.length)return;
+  // grand axe du pont : les deux points les plus éloignés
+  const c=centre(pont),a=loin(pont,c),b=loin(pont,a),A=new T.Vector3(a[0],0,a[1]),B=new T.Vector3(b[0],0,b[1]),L=A.distanceTo(B);
+  if(L<150)return;
+  const axe=B.clone().sub(A).normalize(),cote=new T.Vector3(-axe.z,0,axe.x).multiplyScalar(5.5),n=Math.max(2,Math.round(L/90));
+  const en=(f,y,s)=>A.clone().lerp(B,f).addScaledVector(cote,s).setY(y);
+  for(const s of[-1,1]){
+    barre(en(0,1.1,s),en(1,1.1,s),.09,acier);
+    for(let i=0;i<=n;i++)barre(en(i/n,0,s),en(i/n,20,s),.7,pierre);
+    for(let i=0;i<n;i++){let avant=en(i/n,20,s);
+      for(let k=1;k<=10;k++){const u=k/10,q=en((i+u)/n,20-17*4*u*(1-u),s);barre(avant,q,.16,acier);if(k<10)barre(q,q.clone().setY(0),.05,acier);avant=q}}}
+  for(let i=0;i<=n;i++)barre(en(i/n,19,-1),en(i/n,19,1),.5,pierre);
+  panneau('Pont',(a[0]+b[0])/2,27,(a[1]+b[1])/2);
+}
 function arbres(el){
   const l=[];
   for(const e of el){
@@ -191,12 +231,12 @@ function nettete(){
       fines.set(k,mesh(new T.PlaneGeometry(c-a,d-b).rotateX(-Math.PI/2),mat(0xffffff,{map:t}),(a+c)/2,.02,(b+d)/2))})}
   for(const[k,o]of fines)if(!voulu.has(k)){if(o){scene.remove(o);o.geometry.dispose();o.material.map.dispose();o.material.dispose()}fines.delete(k)}
 }
-function ruban(pts,l,m,y){
+function ruban(pts,l,m,y,dans=dessins){
   const v=[];
   for(let i=1;i<pts.length;i++){const[a,b]=pts[i-1],[c,d]=pts[i],n=Math.hypot(c-a,d-b)||1,x=-(d-b)/n*l/2,z=(c-a)/n*l/2;
     v.push(a+x,y,b+z,c+x,y,d+z,a-x,y,b-z,c+x,y,d+z,c-x,y,d-z,a-x,y,b-z)}
   const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(v,3));g.computeVertexNormals();
-  mesh(g,m,0,0,0,dessins).castShadow=false;
+  mesh(g,m,0,0,0,dans).castShadow=false;
 }
 const trottoir=mat(0xa9a49a,{side:2}),bitume=mat(0x55585c,{side:2}),pave=mat(0xb8ab97,{side:2}),eau=mat(0x4f7f99,{side:2});
 async function hauteursIGN(){
@@ -210,7 +250,7 @@ async function hauteursIGN(){
     for(const[p,h]of l){let r=false;for(let i=0,j=p.length-1;i<p.length;j=i++){const[a,c]=p[i],[e,f]=p[j];if(c>z!==f>z&&x<(e-a)*(z-c)/(f-c)+a)r=!r}if(r)return h}};
 }
 async function quartier(){
-  const q=`[out:json][timeout:25];(way[building](around:450,${LAT},${LON});way[highway](around:500,${LAT},${LON});way[natural=water](around:900,${LAT},${LON});way[waterway](around:900,${LAT},${LON});node[natural=tree](around:450,${LAT},${LON});node[shop][name](around:450,${LAT},${LON});node[amenity][name](around:450,${LAT},${LON});way[leisure~"park|garden"](around:450,${LAT},${LON});way[landuse~"forest|grass|cemetery"](around:450,${LAT},${LON});way[natural=wood](around:450,${LAT},${LON}););out geom;`;
+  const q=`[out:json][timeout:25];(way[building](around:450,${LAT},${LON});way[highway](around:500,${LAT},${LON});way[natural=water](around:900,${LAT},${LON});way[waterway](around:900,${LAT},${LON});way[waterway=river](around:1500,${LAT},${LON});way[bridge][highway](around:1200,${LAT},${LON});nwr[amenity=place_of_worship](around:700,${LAT},${LON});nwr[historic~"castle|city_gate"](around:900,${LAT},${LON});node[natural=tree](around:450,${LAT},${LON});node[shop][name](around:450,${LAT},${LON});node[amenity][name](around:450,${LAT},${LON});way[leisure~"park|garden"](around:450,${LAT},${LON});way[landuse~"forest|grass|cemetery"](around:450,${LAT},${LON});way[natural=wood](around:450,${LAT},${LON}););out geom;`;
   let d;
   for(const u of['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter']){
     try{const r=await fetch(u+'?data='+encodeURIComponent(q));if(r.ok){d=await r.json();break}}catch(e){}
@@ -222,13 +262,13 @@ async function quartier(){
     if(!e.geometry)return;const t=e.tags,p=e.geometry.map(xz);
     if(t.building)batiment(p,ign(p)||parseFloat(t.height)||(+t['building:levels']||(t.building==='church'?6:2))*3+1,i);
     else if(t.highway){const petit=/foot|path|pedestrian|steps|cycle/.test(t.highway);ruban(p,petit?2.5:7,petit?pave:bitume,petit?.035:.05+Math.random()*.008);if(!petit){ruban(p,11,trottoir,.025);routes.push(p)}}
-    else if(t.waterway)ruban(p,t.waterway==='river'?90:4,eau,.02);
+    else if(t.waterway&&t.waterway!=='river')ruban(p,t.waterway==='river'?90:4,eau,.02);
   });
   for(const{m,p,n,u}of Object.values(lots)){const g=new T.BufferGeometry();
     g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('normal',new T.Float32BufferAttribute(n,3));
     g.setAttribute('uv',new T.Float32BufferAttribute(u,2));mesh(g,m)}
   lampadaires(routes);
-  arbres(d.elements);enseignes(d.elements);circulation(routes);foule(routes);
+  arbres(d.elements);reperes(d.elements);enseignes(d.elements);circulation(routes);foule(routes);
   // départ sur la rue la plus proche du centre
   let best=1e9;for(const e of d.elements)if(e.tags.highway)for(const p of e.geometry){const[x,z]=xz(p),r=x*x+z*z;if(r<best){best=r;moi.position.set(x,0,z)}}
   photos();
