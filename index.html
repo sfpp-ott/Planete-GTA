@@ -2264,15 +2264,21 @@ function addBuilding(rawPts, y0, h, tags, ignInfo, i, skipZones, castlePolys, in
   if (skipZones && skipZones.some(s => pip(s.cx, s.cz, pts) || Math.hypot(s.cx - cx, s.cz - cz) < s.r)) return;
 
   const bType = (tags.building || '').toLowerCase();
-  const isChurch = /church|cathedral|chapel/.test(bType) || tags.amenity === 'place_of_worship';
+  const ignNature = ((ignInfo && ignInfo.nature) || '').toLowerCase();
+  const isChurch = /church|cathedral|chapel/.test(bType) || /église|chapelle/.test(ignNature) || tags.amenity === 'place_of_worship';
   const isCastleBld = castlePolys && castlePolys.some(cp => pip(cx, cz, cp));
+  const isHangarOrShed = !isChurch && !isCastleBld && (
+    /garage|shed|hut|carport|greenhouse|toilets|farm_auxiliary|barn|hangar|industrial|warehouse/.test(bType) ||
+    /agricole|hangar|serre|remise|appentis|garage|industriel|entrepôt|bâtiment agricole/.test(ignNature) ||
+    (area > 260 && h <= 5.2 && !/house|residential|apartments|detached/.test(bType))
+  );
   const tagLevels = +(tags['building:levels'] || 0) || (ignInfo && ignInfo.levels) || 0;
-  const isPlainPied = !isChurch && !isCastleBld && (
+  const isPlainPied = !isChurch && !isCastleBld && !isHangarOrShed && (
     tagLevels === 1 ||
     (!tagLevels && !(ignInfo && ignInfo.hasExactHeight) && !parseFloat(tags.height) && h <= 3.75 && area <= 320 && !/apartments|commercial|retail|industrial|warehouse/.test(bType)) ||
     (h <= 3.25 && !/apartments|commercial|industrial/.test(bType))
   );
-  const isShed = area < 24 || h < 2.95 || /garage|shed|hut|carport|greenhouse|toilets/.test(bType);
+  const isShed = isHangarOrShed || area < 24 || h < 2.95;
   const isModernApt = bType === 'apartments' || (h > 11.5 && area > 220 && waterDistanceApprox(cx, cz).d > 40);
   const nearWater = waterDistanceApprox(cx, cz).d < 55;
   // Commerce strictement si taggé sur ce bâtiment OU si un nœud shop est DEDANS le polygone !
@@ -4127,29 +4133,27 @@ function sampleLocalContext(wx, wz, c, step = 0.52) {
 
 function isBushPixel(wx, wz, p, yardRef, strict = false) {
   if (!p) return false;
-  const k = photoDetectMode === 2 ? 0.72 : 1.0;
-  // Tolère la teinte froide/bleutée des orthophotos IGN couvertes ou hivernales (b <= g + 0.055)
-  if (p.b > p.g + 0.055) return false;
-  if (p.luma < 0.045 || p.luma > 0.58) return false;
+  if (distToAnyRoad(wx, wz) < 2.10 || nearRoad(wx, wz, 1.25)) return false;
+  const k = photoDetectMode === 2 ? 0.78 : 1.0;
+  if (p.b > p.g + 0.042) return false;
+  if (p.luma < 0.045 || p.luma > 0.46) return false;
 
   const gr = p.g - p.r;
-  const isGreen = (gr >= (strict ? 0.030 : 0.026) * k) && (p.nExG >= 0.015 * k);
+  const ctx = sampleLocalContext(wx, wz, p, 0.52);
+  const isGreen = (gr >= (strict ? 0.042 : 0.036) * k) && (p.nExG >= (strict ? 0.028 : 0.024) * k);
   if (isGreen) {
-    // Feuillage très sombre : quasi certainement haie dense / arbuste persistant
-    if (p.luma <= 0.29) return true;
-    const ctx = sampleLocalContext(wx, wz, p, 0.52);
-    if (p.luma <= Math.min(0.47, yardRef + 0.02)) {
-      if (ctx.contrast >= 0.072 * k || ctx.dip >= 0.052 * k || ctx.std >= 0.024 * k) return true;
+    // Haie ou buisson dense : feuillage sombre et relief marqué
+    if (p.luma <= 0.23 && (ctx.std >= 0.022 * k || ctx.contrast >= 0.068 * k)) return true;
+    if (p.luma <= Math.min(0.38, yardRef - 0.04)) {
+      if (ctx.contrast >= 0.105 * k || ctx.dip >= 0.075 * k || ctx.std >= 0.036 * k) return true;
     }
-    if (p.luma <= 0.56 && gr >= 0.038 * k && (ctx.std >= 0.032 * k || ctx.contrast >= 0.125 * k)) {
+    if (!strict && p.luma <= 0.44 && gr >= 0.052 * k && ctx.std >= 0.042 * k && ctx.contrast >= 0.150 * k) {
       return true;
     }
     return false;
   }
-  // Bord ombragé d'un vrai buisson accolé à une couronne verte voisine
-  if (p.luma >= 0.055 && p.luma <= 0.34 && gr >= 0.013 * k) {
-    const ctx = sampleLocalContext(wx, wz, p, 0.52);
-    return ctx.maxGrNear >= 0.040 * k && ctx.dip >= 0.072 * k;
+  if (!strict && p.luma >= 0.055 && p.luma <= 0.25 && gr >= 0.018 * k) {
+    return ctx.maxGrNear >= 0.058 * k && ctx.dip >= 0.098 * k;
   }
   return false;
 }
@@ -4176,29 +4180,33 @@ function classifyFencePixel(wx, wz, nx, nz, p, offFromRoad = 3.0, roadHW = 2.75)
   const k = photoDetectMode === 2 ? 0.72 : 1.0;
   const nearCurb = offFromRoad < roadHW + 1.85;
 
+  if (distToAnyRoad(wx, wz) < 1.25) return null;
+  // Ignore les transitions simples gazon <-> bitume/allée sans crête ou arête bâtie
+  if (isGrassPixel(p) && (isAsphaltPixel(pOut) || isAsphaltPixel(pIn))) return null;
+
   // 1) Muret clair / beige / pierre enduite (évite les lignes blanches peintes au ras du bitume)
-  if (p.luma >= 0.42 && p.sat < 0.35) {
-    const purePaint = nearCurb && p.sat < 0.06 && p.luma > 0.72 && Math.abs(br) < 0.03;
+  if (p.luma >= 0.45 && p.sat < 0.32) {
+    const purePaint = nearCurb && p.sat < 0.06 && p.luma > 0.70 && Math.abs(br) < 0.03;
     if (!purePaint) {
-      if (p.luma - pOut.luma > 0.042 * k && p.luma - pIn.luma > 0.040 * k && dOut > 0.038 * k && dIn > 0.038 * k) return 'wall';
-      if (p.luma - avgSideL > 0.062 * k && dOut > 0.040 * k && dIn > 0.040 * k) return 'wall';
+      if (p.luma - pOut.luma > 0.056 * k && p.luma - pIn.luma > 0.054 * k && dOut > 0.050 * k && dIn > 0.050 * k) return 'wall';
+      if (p.luma - avgSideL > 0.075 * k && dOut > 0.052 * k && dIn > 0.052 * k) return 'wall';
     }
   }
   // 2) Palissade / clôture bois chaude (marron distinct des deux côtés)
-  if (p.r > p.g + 0.020 && p.r > p.b + 0.048 && p.luma >= 0.15 && p.luma <= 0.65 && p.sat >= 0.17 && dOut > 0.038 * k && dIn > 0.038 * k && edgeMin >= 0.052 * k) {
+  if (p.r > p.g + 0.025 && p.r > p.b + 0.055 && p.luma >= 0.15 && p.luma <= 0.62 && p.sat >= 0.19 && dOut > 0.046 * k && dIn > 0.046 * k && edgeMin >= 0.062 * k) {
     return 'wood_fence';
   }
   // 3) Clôture rigide / grillage sombre / anthracite / vert-gris (vallée sombre ou ombre portée linéaire)
-  if (p.sat < 0.29 && p.luma >= 0.055 && p.luma <= 0.36) {
-    if ((pOut.luma - p.luma > 0.040 * k && pIn.luma - p.luma > 0.040 * k) || (avgSideL - p.luma > 0.058 * k && dOut > 0.036 * k && dIn > 0.036 * k)) {
+  if (p.sat < 0.26 && p.luma >= 0.055 && p.luma <= 0.33) {
+    if ((pOut.luma - p.luma > 0.052 * k && pIn.luma - p.luma > 0.052 * k) || (avgSideL - p.luma > 0.070 * k && dOut > 0.045 * k && dIn > 0.045 * k)) {
       return 'fence';
     }
-    if ((Math.max(pOut.luma, pIn.luma) - p.luma > 0.085 * k) && (Math.min(pOut.luma, pIn.luma) - p.luma > 0.022 * k) && p.nExG < 0.11) {
+    if ((Math.max(pOut.luma, pIn.luma) - p.luma > 0.105 * k) && (Math.min(pOut.luma, pIn.luma) - p.luma > 0.032 * k) && p.nExG < 0.09) {
       return 'fence';
     }
   }
-  // 4) Muret pierre grise moyenne entre trottoir clair et pelouse verte
-  if (p.sat < 0.18 && p.luma >= 0.32 && p.luma <= 0.56 && p.nExG < 0.035 && pIn.nExG > 0.045 && dOut > 0.060 * k && p.luma > pIn.luma + 0.042 * k && rgbDist(pOut, pIn) > 0.12 * k) {
+  // 4) Muret pierre grise moyenne entre trottoir/allée clair et pelouse verte
+  if (p.sat < 0.18 && p.luma >= 0.34 && p.luma <= 0.55 && p.nExG < 0.030 && pIn.nExG > 0.050 && dOut > 0.072 * k && p.luma > pIn.luma + 0.054 * k && rgbDist(pOut, pIn) > 0.14 * k) {
     return 'wall';
   }
   return null;
@@ -4208,6 +4216,51 @@ function percentile(arr, q = 0.5) {
   if (!arr.length) return 0.46;
   const s = arr.slice().sort((a, b) => a - b);
   return s[clamp(Math.floor(s.length * q), 0, s.length - 1)];
+}
+
+function distToAnyRoad(x, z) {
+  let minD = 9999;
+  for (let i = 0; i < allRoadInfos.length; i++) {
+    const r = allRoadInfos[i];
+    if (x < r.a - 14 || x > r.b + 14 || z < r.c - 14 || z > r.d + 14) continue;
+    for (let k = 1; k < r.pts.length; k++) {
+      const { d } = distToSeg2D(x, z, r.pts[k - 1][0], r.pts[k - 1][1], r.pts[k][0], r.pts[k][1]);
+      const edgeD = d - r.hw;
+      if (edgeD < minD) minD = edgeD;
+    }
+  }
+  return minD;
+}
+
+function crossesAnyRoad(ax, az, bx, bz, pad = 2.15) {
+  for (let s = 0; s <= 6; s++) {
+    const t = s / 6;
+    const qx = ax + (bx - ax) * t, qz = az + (bz - az) * t;
+    if (distToAnyRoad(qx, qz) < pad || nearRoad(qx, qz, 1.35)) return true;
+  }
+  for (let i = 0; i < allRoadInfos.length; i++) {
+    const r = allRoadInfos[i];
+    if (Math.max(ax, bx) < r.a - 16 || Math.min(ax, bx) > r.b + 16 ||
+        Math.max(az, bz) < r.c - 16 || Math.min(az, bz) > r.d + 16) continue;
+    for (let k = 1; k < r.pts.length; k++) {
+      const p0 = r.pts[k - 1], p1 = r.pts[k];
+      if (segsIntersect2D(ax, az, bx, bz, p0[0], p0[1], p1[0], p1[1])) return true;
+    }
+  }
+  return false;
+}
+
+function isGrassPixel(p) {
+  if (!p) return false;
+  if (p.b > p.g + 0.05) return false;
+  const gr = p.g - p.r;
+  return (gr >= 0.032 && p.nExG >= 0.025 && p.luma >= 0.14 && p.luma <= 0.62);
+}
+
+function isAsphaltPixel(p) {
+  if (!p) return false;
+  const gr = p.g - p.r;
+  return (p.sat < 0.16 && gr < 0.015 && p.luma >= 0.12 && p.luma <= 0.58);
 }
 
 function hasOsmBarrierNearPt(x, z, r) {
@@ -4267,14 +4320,15 @@ function emitLinearRuns(labels, stepU, seedBase, tagOffset, res, emittedLines, n
     const avgL = run.lumas.reduce((a, b) => a + b, 0) / run.lumas.length;
     const ax = p0.x, az = p0.z, bx = p1.x, bz = p1.z;
 
+    if (crossesAnyRoad(ax, az, bx, bz, 1.15)) continue;
     if (run.type === 'veg') {
       if (len >= minHedgeLen) {
         const hh = clamp(1.16 + (0.42 - avgL) * 1.9, 1.02, 1.82);
         res.hedges.push({ ax, az, bx, bz, h: hh, halfW: 0.34 });
         emittedLines.push([ax, az, bx, bz, 'veg']);
-      } else if (!isSideLine && len >= 0.85) {
+      } else if (!isSideLine && len >= 1.45 && avgL <= 0.34) {
         const mx = (ax + bx) * 0.5, mz = (az + bz) * 0.5;
-        if (!nearTree(mx, mz, 1.05)) {
+        if (!nearTree(mx, mz, 1.4) && distToAnyRoad(mx, mz) >= 2.25 && !nearRoad(mx, mz, 1.4)) {
           const rBush = isRoadside ? clamp(0.55 + len * 0.16, 0.55, 1.02) : clamp(0.46 + len * 0.18, 0.48, 0.92);
           res.bushes.push({ x: mx, z: mz, r: rBush, h: clamp(0.72 + (0.44 - avgL) * 1.6, 0.62, 1.32), seed: seedBase * 31 + tagOffset + run.start });
         }
@@ -4377,8 +4431,8 @@ function analyzeHouseFromPhotos(h, hIdx) {
 
   const emittedFrontLines = [];
   const stepU = 0.45;
-  const fenceScoreThresh = photoDetectMode === 2 ? 1.75 : 2.25;
-  const vegScoreThresh = photoDetectMode === 2 ? 1.85 : 2.40;
+  const fenceScoreThresh = photoDetectMode === 2 ? 2.60 : 3.45;
+  const vegScoreThresh = photoDetectMode === 2 ? 2.75 : 3.60;
 
   // --- ZONE A : Façades côté rue en 2 passes INDÉPENDANTES (murets/clôtures PUIS haies/buissons) ---
   chosenRoads.forEach((rc, rIdx) => {
@@ -4397,12 +4451,12 @@ function analyzeHouseFromPhotos(h, hIdx) {
       if (v > maxFacade) maxFacade = v;
     }
     const rawUMin = uMin, rawUMax = uMax;
-    uMin = Math.max(-16.5, uMin - 3.8);
-    uMax = Math.min(16.5, uMax + 3.8);
-    const fenceOffStart = road.hw + 1.45;
-    const fenceOffEnd = Math.min(minFacade - 0.85, road.hw + 12.8);
-    const vegOffStart = road.hw + 1.35;
-    const vegOffEnd = Math.min(minFacade - 0.75, road.hw + 13.0);
+    uMin = Math.max(-11.0, uMin - 1.2);
+    uMax = Math.min(11.0, uMax + 1.2);
+    const fenceOffStart = road.hw + 2.35;
+    const fenceOffEnd = Math.min(minFacade - 1.1, road.hw + 9.5);
+    const vegOffStart = road.hw + 2.35;
+    const vegOffEnd = Math.min(minFacade - 1.1, road.hw + 9.5);
     if ((uMax - uMin) < 2.8) return;
 
     const cols = [];
@@ -4552,11 +4606,13 @@ function analyzeHouseFromPhotos(h, hIdx) {
 
   const localPlaced = [];
   for (const hit of bushHits) {
-    if (localPlaced.length >= 16) break;
-    if (localPlaced.some(b => Math.hypot(b.x - hit.x, b.z - hit.z) < 1.20)) continue;
-    if (res.bushes.some(b => Math.hypot(b.x - hit.x, b.z - hit.z) < 1.18)) continue;
-    const rBush = clamp(0.54 + (0.42 - hit.luma) * 1.35, 0.48, 0.94);
-    const hBush = clamp(0.68 + (0.42 - hit.luma) * 1.9, 0.60, 1.32);
+    if (localPlaced.length >= 4) break;
+    if (hit.luma > 0.34) continue;
+    if (distToAnyRoad(hit.x, hit.z) < 2.25 || nearRoad(hit.x, hit.z, 1.4)) continue;
+    if (localPlaced.some(b => Math.hypot(b.x - hit.x, b.z - hit.z) < 2.1)) continue;
+    if (res.bushes.some(b => Math.hypot(b.x - hit.x, b.z - hit.z) < 2.0)) continue;
+    const rBush = clamp(0.52 + (0.34 - hit.luma) * 1.2, 0.48, 0.85);
+    const hBush = clamp(0.68 + (0.34 - hit.luma) * 1.6, 0.62, 1.18);
     const item = { x: hit.x, z: hit.z, r: rBush, h: hBush, seed: hIdx * 97 + localPlaced.length * 13 };
     localPlaced.push(item);
     res.bushes.push(item);
@@ -4621,8 +4677,8 @@ function analyzeRoadsideChunk(ch, cIdx) {
   });
   const nearTree = (x, z, pad = 1.0) => treePositions.some(tp => Math.hypot(tp[0] - x, tp[1] - z) < pad);
 
-  const vegThresh = photoDetectMode === 2 ? 2.4 : 3.2;
-  const fenceThresh = photoDetectMode === 2 ? 2.4 : 3.1;
+  const vegThresh = photoDetectMode === 2 ? 2.8 : 3.9;
+  const fenceThresh = photoDetectMode === 2 ? 2.8 : 3.8;
   const emitted = [];
 
   for (const sgn of [-1, 1]) {
@@ -4761,6 +4817,7 @@ function rebuildPhotoBarriersMeshes() {
   const ingestResults = (mapIter) => {
     for (const res of mapIter) {
       for (const hg of res.hedges) {
+        if (crossesAnyRoad(hg.ax, hg.az, hg.bx, hg.bz, 1.15)) continue;
         if (overlapsExisting(hg.ax, hg.az, hg.bx, hg.bz, true)) continue;
         pushBoxSeg(hedgePos, hedgeUv, hg.ax, hg.az, hg.bx, hg.bz, hg.halfW, hg.h);
         addBarrierCollider(hg.ax, hg.az, hg.bx, hg.bz, hg.halfW, 'hedge', photoBarrierColliders);
