@@ -38,7 +38,7 @@
   #minimap-box{width:106px;height:106px;border-radius:50%;overflow:hidden;border:2px solid rgba(255,255,255,.35);box-shadow:0 4px 18px rgba(0,0,0,.45);background:rgba(16,26,38,.85);position:relative}
   #minimap{width:100%;height:100%;display:block}
   #minimap-n{position:absolute;top:2px;left:50%;transform:translateX(-50%);font-size:9px;font-weight:800;color:var(--acc);text-shadow:0 1px 2px #000;pointer-events:none}
-  #quick-btns{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;max-width:min(48vw,190px)}
+  #quick-btns{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;max-width:min(54vw,224px)}
   #btn-reload{display:none;background:#35c47f;color:#071b10}
 
   #speed{position:fixed;right:20px;bottom:108px;z-index:10;display:none;font-weight:800;font-size:20px;text-shadow:0 2px 6px rgba(0,0,0,.6);letter-spacing:.3px}
@@ -88,6 +88,7 @@
   <div id="quick-btns">
     <button id="btn-town" class="btn dark sm" type="button">Mésanger</button>
     <button id="btn-horiz" class="btn dark sm" type="button">Repères</button>
+    <button id="btn-detect" class="btn dark sm" type="button">Détect.</button>
     <button id="btn-sol" class="btn dark sm" type="button">Photo</button>
     <button id="jn" class="btn dark sm" type="button">Midi</button>
     <button id="btn-reload" class="btn sm" type="button">Charger ici</button>
@@ -918,6 +919,26 @@ const fenceTex = genFenceTex();
 const hedgeMat = lambMat(0xffffff, { map: hedgeTex, side: T.DoubleSide });
 const fenceMat = lambMat(0xffffff, { map: fenceTex, alphaTest: 0.42, side: T.DoubleSide });
 const wallGardenMat = lambMat(0xd6d0c4, { side: T.DoubleSide });
+function genWoodFenceTex() {
+  const [cv, c] = makeCanvas(256, 128);
+  c.fillStyle = '#745236'; c.fillRect(0, 0, 256, 128);
+  for (let x = 0; x < 256; x += 16) {
+    const sh = ((x * 13) % 26) - 10;
+    c.fillStyle = `rgb(${128 + sh},${90 + Math.floor(sh * 0.7)},${58 + Math.floor(sh * 0.5)})`;
+    c.fillRect(x + 1, 0, 14, 128);
+    c.fillStyle = 'rgba(35,20,10,0.35)';
+    c.fillRect(x, 0, 1.5, 128);
+  }
+  c.fillStyle = '#5c3f26';
+  c.fillRect(0, 18, 256, 7);
+  c.fillRect(0, 96, 256, 7);
+  makeNoise(c, 256, 128, 0.04);
+  return toTex(cv, 0.55, 1.0, true);
+}
+const woodFenceTex = genWoodFenceTex();
+const woodFenceMat = lambMat(0xffffff, { map: woodFenceTex, side: T.DoubleSide });
+const bushLeafMat = lambMat(0xffffff);
+const fencePostMat = lambMat(0x28362c);
 const wallCapMat = lambMat(0xe7e2d8, { side: T.DoubleSide });
 const curbMat = lambMat(0x7c8085, { side: T.DoubleSide });
 const drivewayMat = lambMat(0x909499, { side: T.DoubleSide });
@@ -1245,6 +1266,8 @@ function inWater(x, z) {
 const photoGroup = new T.Group(); scene.add(photoGroup);
 const dessins = new T.Group(); scene.add(dessins);
 const streetDetailsGroup = new T.Group(); scene.add(streetDetailsGroup);
+const photoBarriersGroup = new T.Group(); scene.add(photoBarriersGroup);
+let showPhotoBarriers = true;
 const horizonGroup = new T.Group(); scene.add(horizonGroup);
 let showHorizon = true;
 let groundMode = 'photo';
@@ -1264,9 +1287,19 @@ if (btnHoriz) {
     btnHoriz.textContent = showHorizon ? 'Repères' : 'Rep. OFF';
   };
 }
+const btnDetect = document.getElementById('btn-detect');
+if (btnDetect) {
+  btnDetect.onclick = () => {
+    showPhotoBarriers = !showPhotoBarriers;
+    photoBarriersGroup.visible = showPhotoBarriers;
+    btnDetect.textContent = showPhotoBarriers ? 'Détect.' : 'Dét. OFF';
+  };
+}
 const roadSegs = [], ponts = [], pois = [], quayWallSegs = [], bobbingBoats = [];
 let bridgeNorthInfo = null, churchPlazaInfo = null, trainAnims = [], railPolys = [];
 let roadNodeMap = new Map(), realPostBoxes = [], trafficLights = [], signStats = { lights: 0, stops: 0, yields: 0, bus: 0, benches: 0, postbox: 0, crossing: 0 };
+let osmBarrierSegs = [], treePositions = [], allRoadInfos = [];
+let photoBarrierStats = { hedges: 0, bushes: 0, fences: 0, walls: 0, woodFences: 0 };
 const enterableDoors = [];
 const INT_ORIGIN = new T.Vector3(0, 220, 0);
 const interiorGroup = new T.Group(); interiorGroup.visible = false; scene.add(interiorGroup);
@@ -2228,7 +2261,7 @@ function addBuilding(rawPts, y0, h, tags, ignInfo, i, skipZones, castlePolys, in
   const styleIdx = isModernApt ? 3 : (nearWater ? 4 : (hashStr(JSON.stringify(pts[0])) + i) % 3);
   addRoof(pts, inners, h, area, tags, ignInfo, styleIdx, isChurch, isCastleBld);
 
-  if (addCol && !isChurch && !isCastleBld && !isShed && !hasShop && area >= 32 && area <= 320 && h >= 4.2 && h <= 12.5) {
+  if (addCol && !isChurch && !isCastleBld && !isShed && !hasShop && area >= 32 && area <= 420 && h >= 4.2 && h <= 12.5) {
     houseRecords.push({
       pts, cx, cz, area, h, styleIdx,
       bType,
@@ -2749,6 +2782,7 @@ function buildTrees(elements) {
     }
   }
   const free = candidates.filter(([x, z]) => !insideBuilding(x, z) && !inWater(x, z) && !nearRoad(x, z, 1.8)).slice(0, 720);
+  treePositions = free;
   if (!free.length) return;
 
   const trunkGeo = new T.CylinderGeometry(0.16, 0.28, 3.1, 6);
@@ -3071,57 +3105,9 @@ function buildBarriers(elements, roadInfos) {
     }
   }
 
-  // 2) Haies & portails pavillonnaires réalistes (uniquement devant les maisons en retrait >= 3.8 m sans barrière OSM déjà tracée)
-  const hasBarrierNear = (x, z, r) => hedgeSegs.some(s => distToSeg2D(x, z, s[0], s[1], s[2], s[3]).d < r);
-  let synthHedges = 0;
-  for (const h of houseRecords) {
-    if (synthHedges >= 130) break;
-    if (h.area > 250 || h.h > 8.2) continue;
-    let bestD = 999, bestSeg = null, bestPt = null, bestRoad = null;
-    for (const r of roadInfos) {
-      if (!/^(residential|unclassified|living_street)$/.test(r.hwType || '')) continue;
-      if (h.cx < r.a - 18 || h.cx > r.b + 18 || h.cz < r.c - 18 || h.cz > r.d + 18) continue;
-      for (let i = 1; i < r.pts.length; i++) {
-        const { d, t } = distToSeg2D(h.cx, h.cz, r.pts[i - 1][0], r.pts[i - 1][1], r.pts[i][0], r.pts[i][1]);
-        if (d < bestD) {
-          bestD = d; bestSeg = [r.pts[i - 1], r.pts[i]];
-          bestPt = [r.pts[i - 1][0] + (r.pts[i][0] - r.pts[i - 1][0]) * t, r.pts[i - 1][1] + (r.pts[i][1] - r.pts[i - 1][1]) * t];
-          bestRoad = r;
-        }
-      }
-    }
-    if (!bestRoad || bestD < bestRoad.hw + 7.2 || bestD > bestRoad.hw + 20) continue;
-    const [[ra, rb], [rc, rd]] = bestSeg;
-    const rl = Math.hypot(rc - ra, rd - rb);
-    if (rl < 6) continue;
-    const rx = (rc - ra) / rl, rz = (rd - rb) / rl;
-    let nx = h.cx - bestPt[0], nz = h.cz - bestPt[1];
-    const nl = Math.hypot(nx, nz) || 1; nx /= nl; nz /= nl;
-    const fx = bestPt[0] + nx * (bestRoad.hw + 1.95), fz = bestPt[1] + nz * (bestRoad.hw + 1.95);
-    if (inWater(fx, fz) || insideBuilding(fx, fz) || hasBarrierNear(fx, fz, 5.2)) continue;
-
-    // Deux tronçons de haie taillée ou grillage + ouverture centrale portail (3.4 m) + piliers
-    const halfSpan = clamp(Math.sqrt(h.area) * 0.72, 5.2, 8.8), gap = 1.75;
-    const useFence = (h.styleIdx % 3 === 1);
-    for (const s of [-1, 1]) {
-      const p0x = fx + rx * s * gap, p0z = fz + rz * s * gap;
-      const p1x = fx + rx * s * halfSpan, p1z = fz + rz * s * halfSpan;
-      const mx = (p0x + p1x) * 0.5, mz = (p0z + p1z) * 0.5;
-      if (insideBuilding(mx, mz) || nearRoad(mx, mz, 0.25) || inWater(mx, mz)) continue;
-      if (useFence) {
-        const flen = Math.hypot(p1x - p0x, p1z - p0z);
-        fencePos.push(p0x, 0, p0z, p1x, 0, p1z, p1x, 1.25, p1z, p0x, 0, p0z, p1x, 1.25, p1z, p0x, 1.25, p0z);
-        fenceUv.push(0, 0, flen, 0, flen, 1, 0, 0, flen, 1, 0, 1);
-        postBatch.add(new T.Vector3(p0x, 0, p0z), new T.Vector3(p0x, 1.32, p0z), 0.032);
-        postBatch.add(new T.Vector3(p1x, 0, p1z), new T.Vector3(p1x, 1.32, p1z), 0.032);
-      } else {
-        pushBoxSeg(hedgePos, hedgeUv, p0x, p0z, p1x, p1z, 0.30, 1.22);
-      }
-      pillarBatch.push([p0x, p0z]);
-    }
-    hedgeSegs.push([fx - rx * halfSpan, fz - rz * halfSpan, fx + rx * halfSpan, fz + rz * halfSpan]);
-    synthHedges++;
-  }
+  // 2) Exporte uniquement les vraies barrières OSM dans `osmBarrierSegs`
+  //    (plus de haies/clôtures inventées au hasard : la V8 analyse les vraies photos aériennes IGN/Esri !)
+  osmBarrierSegs = hedgeSegs;
 
   if (hedgePos.length) {
     const g = new T.BufferGeometry();
@@ -3917,6 +3903,581 @@ document.getElementById('btn-light-in').onclick = () => {
   updateInteriorLightUI();
 };
 
+
+// ============================================================
+// 7E. DÉTECTION PHOTO AÉRIENNE V8 : VRAIS BUISSONS, HAIES &
+//     CLÔTURES AU BORD DES MAISONS (ORTHOPHOTO IGN z18 / z19)
+// ============================================================
+const photoPixelTiles = new Map(); // clé "z,x,y" -> { z, a, b, c, d, w, h, data }
+const detectedByHouse = new Map(); // clé index maison -> { quality, hedges, bushes, fences, woodFences, walls, pillars }
+let corsBlocked = false, scanTimer = null, baseTilesPending = 0, baseTilesLoaded = 0;
+
+const sampleCanvas = document.createElement('canvas');
+sampleCanvas.width = 256; sampleCanvas.height = 256;
+const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+
+function captureTilePixels(z, tx, ty, tex, a, b, c, d) {
+  if (corsBlocked || !tex || !tex.image) return false;
+  // Pour z18, ignore les tuiles lointaines hors de la zone bâtie (~560 m)
+  if (z === 18 && (c < -560 || a > 560 || d < -560 || b > 560)) return false;
+  const img = tex.image;
+  const w = Math.min(256, img.width || 256);
+  const h = Math.min(256, img.height || 256);
+  if (w < 64 || h < 64) return false;
+  try {
+    if (sampleCanvas.width !== w || sampleCanvas.height !== h) {
+      sampleCanvas.width = w; sampleCanvas.height = h;
+    }
+    sampleCtx.drawImage(img, 0, 0, w, h);
+    const data = sampleCtx.getImageData(0, 0, w, h).data;
+    photoPixelTiles.set(`${z},${tx},${ty}`, { z, a, b, c, d, w, h, data });
+    return true;
+  } catch (err) {
+    corsBlocked = true;
+    return false;
+  }
+}
+
+function getTileAtWorld(wx, wz, z) {
+  const n = 2 ** z;
+  const ll = toLL(wx, wz);
+  const la = ll.lat * RAD;
+  const tx = Math.floor((ll.lon + 180) / 360 * n);
+  const ty = Math.floor((1 - Math.asinh(Math.tan(la)) / Math.PI) / 2 * n);
+  return photoPixelTiles.get(`${z},${tx},${ty}`) || null;
+}
+
+// Échantillonne le pixel orthophoto exact en coordonnées monde (z19 prioritaire sur z18)
+function sampleAerialRGB(wx, wz) {
+  const t = getTileAtWorld(wx, wz, 19) || getTileAtWorld(wx, wz, 18);
+  if (!t) return null;
+  const u = (wx - t.a) / (t.c - t.a);
+  const v = (wz - t.b) / (t.d - t.b);
+  if (u < 0 || u >= 1 || v < 0 || v >= 1) return null;
+  const px = Math.floor(u * t.w), py = Math.floor(v * t.h);
+  const idx = (py * t.w + px) * 4;
+  const d = t.data;
+  const r = d[idx] / 255, g = d[idx + 1] / 255, b = d[idx + 2] / 255;
+  const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  const sat = mx > 0.01 ? (mx - mn) / mx : 0;
+  const nExG = (2 * g - r - b) / (r + g + b + 0.08);
+  return { r, g, b, luma, sat, nExG, z: t.z };
+}
+
+function rgbDist(a, b) {
+  return Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b);
+}
+
+// Mesure texture locale feuillue (std) + contraste d'ombre pour séparer vraie haie/buisson d'une pelouse plate ombragée
+function sampleLocalTexture(wx, wz, c, step = 0.48) {
+  if (!c) return { std: 0, contrast: 0, maxL: 0, minL: 1 };
+  let sum = c.luma, sum2 = c.luma * c.luma, cnt = 1, maxL = c.luma, minL = c.luma;
+  const offs = [[step, 0], [-step, 0], [0, step], [0, -step]];
+  for (const [ox, oz] of offs) {
+    const s = sampleAerialRGB(wx + ox, wz + oz);
+    if (!s) continue;
+    sum += s.luma; sum2 += s.luma * s.luma; cnt++;
+    if (s.luma > maxL) maxL = s.luma;
+    if (s.luma < minL) minL = s.luma;
+  }
+  const mean = sum / cnt;
+  const std = Math.sqrt(Math.max(0, sum2 / cnt - mean * mean));
+  return { std, contrast: maxL - minL, maxL, minL };
+}
+
+function isBushPixel(wx, wz, p, yardRef, strict = false) {
+  if (!p) return false;
+  // Indice vert normalisé : rejette l'ombre grise des murs, l'asphalte, l'ardoise et la terre cuite
+  if (p.nExG < (strict ? 0.11 : 0.092)) return false;
+  if (p.g <= p.r || p.g < p.b + 0.005) return false;
+  if (p.luma < 0.06 || p.luma > (strict ? Math.min(0.38, yardRef - 0.072) : Math.min(0.42, yardRef - 0.065))) return false;
+  // Un feuillage très sombre est quasi certainement un arbuste/haie ; sinon exige texture ou contraste d'ombre
+  if (p.luma <= 0.255) return true;
+  const tx = sampleLocalTexture(wx, wz, p, 0.50);
+  return tx.std >= (strict ? 0.025 : 0.022) || tx.contrast >= (strict ? 0.13 : 0.11);
+}
+
+// Classe une arête fine non végétale (perpendiculaire au trait rue -> maison) comme clôture / palissade / muret
+function classifyFencePixel(wx, wz, nx, nz, p) {
+  if (!p) return null;
+  if (p.nExG >= 0.075) return null; // végétation -> traité par isBushPixel
+  if (p.luma < 0.07 || p.luma > 0.90) return null;
+  // Vérifie le contraste perpendiculaire étroit (±0.85 m) pour distinguer une vraie clôture d'un sol uniforme ou d'une allée large
+  const pOut = sampleAerialRGB(wx - nx * 0.85, wz - nz * 0.85);
+  const pIn = sampleAerialRGB(wx + nx * 0.85, wz + nz * 0.85);
+  if (!pOut || !pIn) return null;
+  const dOut = rgbDist(p, pOut);
+  const dIn = rgbDist(p, pIn);
+  const edgeStrength = Math.min(dOut, dIn);
+  const stepPerp = Math.max(dOut, dIn);
+
+  // 1) Muret clair / clôture pierre-enduit (bande claire étroite plus lumineuse que ses deux côtés)
+  if (p.luma > 0.56 && p.sat < 0.22 && (p.luma - pOut.luma > 0.075) && (p.luma - pIn.luma > 0.065)) {
+    return 'wall';
+  }
+  // 2) Palissade / clôture bois chaude (marron distinct des deux côtés)
+  if (p.r > p.g + 0.032 && p.r > p.b + 0.075 && p.luma >= 0.20 && p.luma <= 0.56 && p.sat >= 0.22 && edgeStrength >= 0.085) {
+    return 'wood_fence';
+  }
+  // 3) Clôture rigide / grillage sombre (fine ligne sombre + ombre portée entre deux zones plus claires)
+  if (p.sat < 0.20 && p.luma >= 0.085 && p.luma <= 0.285 && (pOut.luma - p.luma > 0.068) && (pIn.luma - p.luma > 0.068)) {
+    return 'fence';
+  }
+  // Rejette toute simple bordure trottoir/pelouse plate (un seul côté différent sans crête étroite)
+  if (stepPerp > 0.22 && edgeStrength < 0.05) return null;
+  return null;
+}
+
+function median(arr) {
+  if (!arr.length) return 0.45;
+  const s = arr.slice().sort((a, b) => a - b);
+  return s[Math.floor(s.length * 0.5)];
+}
+
+function hasOsmBarrierNearPt(x, z, r) {
+  return osmBarrierSegs.some(s => distToSeg2D(x, z, s[0], s[1], s[2], s[3]).d < r);
+}
+
+// Calcule la vraie normale sortante d'un bord de maison par test pip (indépendant du sens horaire/anti-horaire !)
+function getOutwardEdgeNormal(a, b, poly) {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (len < 0.2) return [0, 1];
+  const mx = (a[0] + b[0]) * 0.5, mz = (a[1] + b[1]) * 0.5;
+  let ux = -(b[1] - a[1]) / len, uz = (b[0] - a[0]) / len;
+  if (pip(mx + ux * 0.28, mz + uz * 0.28, poly)) { ux = -ux; uz = -uz; }
+  return [ux, uz];
+}
+
+// Analyse UNE maison à partir des vrais pixels aériens (façade sur rue + buissons tout autour des murs)
+function analyzeHouseFromPhotos(h, hIdx) {
+  const centerSample = sampleAerialRGB(h.cx, h.cz);
+  if (!centerSample) return null;
+  const quality = centerSample.z;
+
+  const res = { quality, hedges: [], bushes: [], fences: [], woodFences: [], walls: [], pillars: [] };
+
+  // Collecte des portes de cette maison pour ne jamais bloquer le passage devant l'entrée !
+  const nearDoors = enterableDoors.filter(dr => Math.hypot(dr.wx - h.cx, dr.wz - h.cz) < 18);
+  const blocksDoor = (x, z, pad = 1.35) => nearDoors.some(dr => {
+    const dx = x - dr.wx, dz = z - dr.wz;
+    // Devant la porte le long de la sortie vers la rue
+    const fwd = dx * dr.nx + dz * dr.nz;
+    const lat = Math.abs(-dx * dr.nz + dz * dr.nx);
+    return (Math.hypot(dx, dz) < pad) || (fwd >= -0.3 && fwd <= 4.2 && lat < 1.05);
+  });
+  const nearTree = (x, z, pad = 1.05) => treePositions.some(tp => Math.hypot(tp[0] - x, tp[1] - z) < pad);
+
+  // Calcule la luminosité de référence du jardin autour de la maison (auto-adaptation au soleil / saison / tuile)
+  const yardLumas = [];
+  for (let i = 0; i < h.pts.length; i++) {
+    const a = h.pts[i], b = h.pts[(i + 1) % h.pts.length];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len < 1.8) continue;
+    const [ux, uz] = getOutwardEdgeNormal(a, b, h.pts);
+    for (const dOff of [1.8, 3.4]) {
+      const sx = (a[0] + b[0]) * 0.5 + ux * dOff, sz = (a[1] + b[1]) * 0.5 + uz * dOff;
+      if (insideBuilding(sx, sz) || nearRoad(sx, sz, 0.4) || inWater(sx, sz)) continue;
+      const p = sampleAerialRGB(sx, sz);
+      if (p && p.luma > 0.14 && p.luma < 0.78) yardLumas.push(p.luma);
+    }
+  }
+  const yardRef = yardLumas.length >= 3 ? clamp(median(yardLumas), 0.30, 0.62) : 0.46;
+
+  // --- ZONE A : Façade côté rue (haies taillées, buissons, clôtures, palissades & murets) ---
+  let bestD = 999, bestSeg = null, bestPt = null, bestRoad = null;
+  for (const r of allRoadInfos) {
+    if (!/^(residential|unclassified|living_street|tertiary|secondary|primary)$/.test(r.hwType || '')) continue;
+    if (h.cx < r.a - 24 || h.cx > r.b + 24 || h.cz < r.c - 24 || h.cz > r.d + 24) continue;
+    for (let i = 1; i < r.pts.length; i++) {
+      const { d, t } = distToSeg2D(h.cx, h.cz, r.pts[i - 1][0], r.pts[i - 1][1], r.pts[i][0], r.pts[i][1]);
+      if (d < bestD) {
+        bestD = d; bestSeg = [r.pts[i - 1], r.pts[i]];
+        bestPt = [r.pts[i - 1][0] + (r.pts[i][0] - r.pts[i - 1][0]) * t, r.pts[i - 1][1] + (r.pts[i][1] - r.pts[i - 1][1]) * t];
+        bestRoad = r;
+      }
+    }
+  }
+
+  const emittedFrontLines = [];
+  if (bestRoad && bestSeg && bestD <= bestRoad.hw + 22) {
+    const [[ra, rb], [rc, rd]] = bestSeg;
+    const rl = Math.hypot(rc - ra, rd - rb);
+    if (rl >= 4) {
+      const rx = (rc - ra) / rl, rz = (rd - rb) / rl;
+      let nx = h.cx - bestPt[0], nz = h.cz - bestPt[1];
+      const nl = Math.hypot(nx, nz) || 1; nx /= nl; nz /= nl;
+
+      // Emprise réelle de la maison projetée sur la rue
+      let uMin = 1e9, uMax = -1e9, minFacade = 999;
+      for (const p of h.pts) {
+        const vx = p[0] - bestPt[0], vz = p[1] - bestPt[1];
+        const u = vx * rx + vz * rz;
+        const v = vx * nx + vz * nz;
+        if (u < uMin) uMin = u;
+        if (u > uMax) uMax = u;
+        if (v < minFacade) minFacade = v;
+      }
+      uMin = Math.max(-11.5, uMin - 0.9);
+      uMax = Math.min(11.5, uMax + 0.9);
+      const offStart = bestRoad.hw + 1.15;
+      const offEnd = Math.min(minFacade - 1.05, bestRoad.hw + 7.2);
+
+      if (offEnd >= offStart + 0.3 && (uMax - uMin) >= 3.0) {
+        const stepU = 0.50;
+        const cols = [];
+        for (let u = uMin; u <= uMax; u += stepU) cols.push(u);
+
+        // 1) Trouve le déport radial (distance à la route) où la vraie limite haie/clôture ressort le mieux dans l'image
+        let bestOff = -1, bestScore = 0;
+        for (let off = offStart; off <= offEnd; off += 0.52) {
+          let score = 0;
+          for (const u of cols) {
+            const wx = bestPt[0] + rx * u + nx * off;
+            const wz = bestPt[1] + rz * u + nz * off;
+            if (insideBuilding(wx, wz) || nearRoad(wx, wz, 0.25) || inWater(wx, wz) || hasOsmBarrierNearPt(wx, wz, 1.8)) continue;
+            const p = sampleAerialRGB(wx, wz);
+            if (!p) continue;
+            if (isBushPixel(wx, wz, p, yardRef, false)) score += 1.25;
+            else if (classifyFencePixel(wx, wz, nx, nz, p)) score += 1.05;
+          }
+          if (score > bestScore) { bestScore = score; bestOff = off; }
+        }
+
+        // 2) Classifie chaque colonne le long de la ligne réelle détectée (avec tolérance ±0.42 m)
+        if (bestOff > 0 && bestScore >= 2.8) {
+          const labels = cols.map(u => {
+            const bx = bestPt[0] + rx * u + nx * bestOff;
+            const bz = bestPt[1] + rz * u + nz * bestOff;
+            if (insideBuilding(bx, bz) || nearRoad(bx, bz, 0.20) || inWater(bx, bz) || hasOsmBarrierNearPt(bx, bz, 1.8) || blocksDoor(bx, bz, 1.2)) {
+              return { type: null, x: bx, z: bz, luma: 0.5 };
+            }
+            // Teste le centre et ±0.40 m autour pour suivre une haie légèrement épaisse/irrégulière
+            for (const dOff of [0, -0.40, 0.40]) {
+              const wx = bx + nx * dOff, wz = bz + nz * dOff;
+              if (insideBuilding(wx, wz) || nearRoad(wx, wz, 0.20) || inWater(wx, wz)) continue;
+              const p = sampleAerialRGB(wx, wz);
+              if (isBushPixel(wx, wz, p, yardRef, false)) return { type: 'veg', x: bx, z: bz, luma: p.luma };
+            }
+            const pc = sampleAerialRGB(bx, bz);
+            const fType = classifyFencePixel(bx, bz, nx, nz, pc);
+            if (fType) return { type: fType, x: bx, z: bz, luma: pc.luma };
+            return { type: null, x: bx, z: bz, luma: 0.5 };
+          });
+
+          // Lissage léger : bouche un seul trou isolé de 0.5 m entre 2 points identiques, tout en préservant les vrais portails/allées >= 1.2 m !
+          for (let i = 1; i < labels.length - 1; i++) {
+            if (!labels[i].type && labels[i - 1].type && labels[i - 1].type === labels[i + 1].type) {
+              if (!blocksDoor(labels[i].x, labels[i].z, 1.15)) {
+                labels[i].type = labels[i - 1].type;
+                labels[i].luma = (labels[i - 1].luma + labels[i + 1].luma) * 0.5;
+              }
+            }
+          }
+
+          // Regroupe en segments contigus
+          const runs = [];
+          let cur = null;
+          for (let i = 0; i < labels.length; i++) {
+            const lb = labels[i];
+            if (!lb.type) { if (cur) { runs.push(cur); cur = null; } continue; }
+            if (cur && cur.type === lb.type) { cur.end = i; cur.lumas.push(lb.luma); }
+            else { if (cur) runs.push(cur); cur = { type: lb.type, start: i, end: i, lumas: [lb.luma] }; }
+          }
+          if (cur) runs.push(cur);
+
+          for (const run of runs) {
+            const p0 = labels[run.start], p1 = labels[run.end];
+            const len = (run.end - run.start + 1) * stepU;
+            const avgL = run.lumas.reduce((a, b) => a + b, 0) / run.lumas.length;
+            const ax = p0.x, az = p0.z, bx = p1.x, bz = p1.z;
+
+            if (run.type === 'veg') {
+              if (len >= 2.75) {
+                const hh = clamp(1.18 + (0.34 - avgL) * 2.1, 1.05, 1.85);
+                res.hedges.push({ ax, az, bx, bz, h: hh, halfW: 0.34 });
+                emittedFrontLines.push([ax, az, bx, bz]);
+              } else if (len >= 0.85) {
+                const mx = (ax + bx) * 0.5, mz = (az + bz) * 0.5;
+                if (!nearTree(mx, mz, 1.1)) {
+                  const rBush = clamp(0.45 + len * 0.18, 0.48, 0.88);
+                  res.bushes.push({ x: mx, z: mz, r: rBush, h: clamp(0.75 + (0.35 - avgL) * 1.8, 0.65, 1.32), seed: hIdx * 31 + run.start });
+                }
+              }
+            } else if (len >= 2.6) {
+              if (run.type === 'wall') res.walls.push({ ax, az, bx, bz, h: 1.08 });
+              else if (run.type === 'wood_fence') res.woodFences.push({ ax, az, bx, bz, h: 1.38 });
+              else res.fences.push({ ax, az, bx, bz, h: 1.28 });
+              emittedFrontLines.push([ax, az, bx, bz]);
+            }
+          }
+
+          // Piliers discrets uniquement lorsqu'une vraie coupure portail (1.5..5.5 m) sépare deux segments détectés
+          for (let r = 0; r < runs.length - 1; r++) {
+            const A = runs[r], B = runs[r + 1];
+            const lenA = (A.end - A.start + 1) * stepU;
+            const lenB = (B.end - B.start + 1) * stepU;
+            if (lenA < 2.2 || lenB < 2.2) continue;
+            const gapDist = Math.hypot(labels[B.start].x - labels[A.end].x, labels[B.start].z - labels[A.end].z);
+            if (gapDist >= 1.5 && gapDist <= 5.6) {
+              res.pillars.push([labels[A.end].x, labels[A.end].z], [labels[B.start].x, labels[B.start].z]);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // --- ZONE B : Buissons / massifs organiques détectés directement au bord des murs de la maison ---
+  const nearFrontLine = (x, z, r) => emittedFrontLines.some(s => distToSeg2D(x, z, s[0], s[1], s[2], s[3]).d < r);
+  const bushHits = [];
+  for (let i = 0; i < h.pts.length; i++) {
+    const a = h.pts[i], b = h.pts[(i + 1) % h.pts.length];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len < 2.2) continue;
+    const [ux, uz] = getOutwardEdgeNormal(a, b, h.pts);
+    const nSteps = Math.max(2, Math.floor(len / 0.85));
+    for (let s = 0; s <= nSteps; s++) {
+      const f = (s + 0.5) / (nSteps + 1);
+      const ex = a[0] + (b[0] - a[0]) * f;
+      const ez = a[1] + (b[1] - a[1]) * f;
+      // Échantillonne de 1.0 m à 2.2 m du mur pour éviter le débord de toiture / ombre du mur !
+      for (const dOff of [1.05, 1.95]) {
+        const px = ex + ux * dOff, pz = ez + uz * dOff;
+        if (insideBuilding(px, pz) || nearRoad(px, pz, 0.3) || inWater(px, pz)) continue;
+        if (blocksDoor(px, pz, 1.5) || hasOsmBarrierNearPt(px, pz, 1.35) || nearFrontLine(px, pz, 1.45) || nearTree(px, pz, 1.1)) continue;
+        const p = sampleAerialRGB(px, pz);
+        if (isBushPixel(px, pz, p, yardRef, true)) {
+          bushHits.push({ x: px, z: pz, luma: p.luma });
+          break; // 1 seul buisson par tranche perpendiculaire
+        }
+      }
+    }
+  }
+
+  // Regroupe les pixels voisins en massifs naturels non superposés (max 10 par maison)
+  const localPlaced = [];
+  for (const hit of bushHits) {
+    if (localPlaced.length >= 10) break;
+    if (localPlaced.some(b => Math.hypot(b.x - hit.x, b.z - hit.z) < 1.28)) continue;
+    if (res.bushes.some(b => Math.hypot(b.x - hit.x, b.z - hit.z) < 1.25)) continue;
+    const rBush = clamp(0.52 + (0.34 - hit.luma) * 1.4, 0.46, 0.90);
+    const hBush = clamp(0.66 + (0.34 - hit.luma) * 2.1, 0.58, 1.28);
+    const item = { x: hit.x, z: hit.z, r: rBush, h: hBush, seed: hIdx * 97 + localPlaced.length * 13 };
+    localPlaced.push(item);
+    res.bushes.push(item);
+  }
+
+  return res;
+}
+
+function disposePhotoBarriers() {
+  const seen = new Set();
+  while (photoBarriersGroup.children.length) {
+    const ch = photoBarriersGroup.children.pop();
+    if (ch.geometry && !seen.has(ch.geometry)) {
+      seen.add(ch.geometry);
+      ch.geometry.dispose();
+    }
+  }
+}
+
+function rebuildPhotoBarriersMeshes() {
+  disposePhotoBarriers();
+  const hedgePos = [], hedgeUv = [];
+  const fencePos = [], fenceUv = [];
+  const woodPos = [], woodUv = [];
+  const wallPos = [], wallCapPos = [];
+  const postBatch = new BarBatch(5);
+  const pillars = [];
+  const bushes = [];
+  const placedSegs = [];
+  const stats = { hedges: 0, bushes: 0, fences: 0, walls: 0, woodFences: 0 };
+
+  const pushBoxSeg = (posArr, uvArr, ax, az, bx, bz, halfW, h, capArr = null) => {
+    const len = Math.hypot(bx - ax, bz - az);
+    if (len < 0.45) return;
+    const px = -(bz - az) / len * halfW, pz = (bx - ax) / len * halfW;
+    const aL = [ax + px, az + pz], aR = [ax - px, az - pz], bL = [bx + px, bz + pz], bR = [bx - px, bz - pz];
+    const quad = (p1, y1, p2, y2, p3, y3, p4, y4, u0, u1, v0, v1) => {
+      posArr.push(p1[0], y1, p1[1], p2[0], y2, p2[1], p3[0], y3, p3[1],
+                  p1[0], y1, p1[1], p3[0], y3, p3[1], p4[0], y4, p4[1]);
+      if (uvArr) uvArr.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
+    };
+    quad(aL, 0, bL, 0, bL, h, aL, h, 0, len, 0, h);
+    quad(bR, 0, aR, 0, aR, h, bR, h, 0, len, 0, h);
+    quad(aR, 0, aL, 0, aL, h, aR, h, 0, halfW * 2, 0, h);
+    quad(bL, 0, bR, 0, bR, h, bL, h, 0, halfW * 2, 0, h);
+    const tArr = capArr || posArr;
+    tArr.push(aL[0], h + 0.02, aL[1], bL[0], h + 0.02, bL[1], bR[0], h + 0.02, bR[1],
+              aL[0], h + 0.02, aL[1], bR[0], h + 0.02, bR[1], aR[0], h + 0.02, aR[1]);
+    if (!capArr && uvArr) uvArr.push(0, 0, len, 0, len, halfW * 2, 0, 0, len, halfW * 2, 0, halfW * 2);
+  };
+
+  const overlapsExisting = (ax, az, bx, bz) => {
+    const mx = (ax + bx) * 0.5, mz = (az + bz) * 0.5;
+    return placedSegs.some(s => distToSeg2D(mx, mz, s[0], s[1], s[2], s[3]).d < 1.85);
+  };
+
+  for (const res of detectedByHouse.values()) {
+    for (const hg of res.hedges) {
+      if (overlapsExisting(hg.ax, hg.az, hg.bx, hg.bz)) continue;
+      pushBoxSeg(hedgePos, hedgeUv, hg.ax, hg.az, hg.bx, hg.bz, hg.halfW, hg.h);
+      placedSegs.push([hg.ax, hg.az, hg.bx, hg.bz]);
+      stats.hedges++;
+    }
+    for (const fn of res.fences) {
+      if (overlapsExisting(fn.ax, fn.az, fn.bx, fn.bz)) continue;
+      const len = Math.hypot(fn.bx - fn.ax, fn.bz - fn.az);
+      fencePos.push(fn.ax, 0, fn.az, fn.bx, 0, fn.bz, fn.bx, fn.h, fn.bz, fn.ax, 0, fn.az, fn.bx, fn.h, fn.bz, fn.ax, fn.h, fn.az);
+      fenceUv.push(0, 0, len, 0, len, 1, 0, 0, len, 1, 0, 1);
+      const nP = Math.max(2, Math.ceil(len / 2.6) + 1);
+      for (let k = 0; k < nP; k++) {
+        const u = k / (nP - 1);
+        postBatch.add(new T.Vector3(fn.ax + (fn.bx - fn.ax) * u, 0, fn.az + (fn.bz - fn.az) * u),
+                      new T.Vector3(fn.ax + (fn.bx - fn.ax) * u, fn.h + 0.06, fn.az + (fn.bz - fn.az) * u), 0.032);
+      }
+      placedSegs.push([fn.ax, fn.az, fn.bx, fn.bz]);
+      stats.fences++;
+    }
+    for (const wf of res.woodFences) {
+      if (overlapsExisting(wf.ax, wf.az, wf.bx, wf.bz)) continue;
+      pushBoxSeg(woodPos, woodUv, wf.ax, wf.az, wf.bx, wf.bz, 0.075, wf.h);
+      placedSegs.push([wf.ax, wf.az, wf.bx, wf.bz]);
+      stats.woodFences++;
+    }
+    for (const wl of res.walls) {
+      if (overlapsExisting(wl.ax, wl.az, wl.bx, wl.bz)) continue;
+      pushBoxSeg(wallPos, null, wl.ax, wl.az, wl.bx, wl.bz, 0.16, wl.h, wallCapPos);
+      placedSegs.push([wl.ax, wl.az, wl.bx, wl.bz]);
+      stats.walls++;
+    }
+    for (const pl of res.pillars) {
+      if (!pillars.some(q => Math.hypot(q[0] - pl[0], q[1] - pl[1]) < 0.85)) pillars.push(pl);
+    }
+    for (const bs of res.bushes) {
+      if (bushes.length >= 900) break;
+      if (!bushes.some(q => Math.hypot(q.x - bs.x, q.z - bs.z) < 1.05)) bushes.push(bs);
+    }
+  }
+  stats.bushes = bushes.length;
+  photoBarrierStats = stats;
+
+  if (hedgePos.length) {
+    const g = new T.BufferGeometry();
+    g.setAttribute('position', new T.Float32BufferAttribute(hedgePos, 3));
+    g.setAttribute('uv', new T.Float32BufferAttribute(hedgeUv, 2));
+    g.computeVertexNormals();
+    addMesh(g, hedgeMat, 0, 0, 0, photoBarriersGroup, true, true);
+  }
+  if (fencePos.length) {
+    const g = new T.BufferGeometry();
+    g.setAttribute('position', new T.Float32BufferAttribute(fencePos, 3));
+    g.setAttribute('uv', new T.Float32BufferAttribute(fenceUv, 2));
+    g.computeVertexNormals();
+    addMesh(g, fenceMat, 0, 0, 0, photoBarriersGroup, false, false);
+  }
+  if (woodPos.length) {
+    const g = new T.BufferGeometry();
+    g.setAttribute('position', new T.Float32BufferAttribute(woodPos, 3));
+    g.setAttribute('uv', new T.Float32BufferAttribute(woodUv, 2));
+    g.computeVertexNormals();
+    addMesh(g, woodFenceMat, 0, 0, 0, photoBarriersGroup, true, true);
+  }
+  if (wallPos.length) {
+    const g = new T.BufferGeometry();
+    g.setAttribute('position', new T.Float32BufferAttribute(wallPos, 3));
+    g.computeVertexNormals();
+    addMesh(g, wallGardenMat, 0, 0, 0, photoBarriersGroup, true, true);
+  }
+  if (wallCapPos.length) {
+    const g = new T.BufferGeometry();
+    g.setAttribute('position', new T.Float32BufferAttribute(wallCapPos, 3));
+    g.computeVertexNormals();
+    addMesh(g, wallCapMat, 0, 0, 0, photoBarriersGroup, false, true);
+  }
+  postBatch.build(fencePostMat, photoBarriersGroup, false);
+
+  if (pillars.length) {
+    const pGeo = new T.BoxGeometry(0.40, 1.55, 0.40);
+    const inst = new T.InstancedMesh(pGeo, wallCapMat, pillars.length);
+    const M = new T.Matrix4();
+    pillars.forEach(([px, pz], i) => inst.setMatrixAt(i, M.makeTranslation(px, 0.775, pz)));
+    inst.castShadow = true; inst.frustumCulled = false;
+    photoBarriersGroup.add(inst);
+  }
+
+  // Buissons organiques (2 lobes feuillus low-poly par buisson en InstancedMesh -> ultra fluide sur mobile !)
+  if (bushes.length) {
+    const bushGeo = new T.IcosahedronGeometry(1.0, 1);
+    const ia = new T.InstancedMesh(bushGeo, bushLeafMat, bushes.length);
+    const ib = new T.InstancedMesh(bushGeo, bushLeafMat, bushes.length);
+    const M = new T.Matrix4(), Q = new T.Quaternion(), S = new T.Vector3(), P = new T.Vector3(), C = new T.Color();
+    const shades = [0x2d4e23, 0x3b632c, 0x26431e, 0x456930, 0x35532a, 0x4e6642];
+    bushes.forEach((b, i) => {
+      const ang = (b.seed % 628) / 100;
+      const sx = b.r * (0.95 + (b.seed % 5) * 0.05);
+      const sy = b.h * 0.52;
+      const sz = b.r * (0.92 + ((b.seed >> 2) % 5) * 0.05);
+      Q.setFromAxisAngle(new T.Vector3(0, 1, 0), ang);
+      ia.setMatrixAt(i, M.compose(P.set(b.x, sy * 0.85, b.z), Q, S.set(sx, sy, sz)));
+      ib.setMatrixAt(i, M.compose(
+        P.set(b.x + Math.cos(ang) * b.r * 0.36, sy * 0.65, b.z + Math.sin(ang) * b.r * 0.36),
+        Q, S.set(sx * 0.68, sy * 0.78, sz * 0.68)
+      ));
+      C.setHex(shades[b.seed % shades.length]);
+      ia.setColorAt(i, C);
+      ib.setColorAt(i, C.clone().offsetHSL(0.015, -0.02, 0.04));
+    });
+    ia.instanceColor.needsUpdate = true; ib.instanceColor.needsUpdate = true;
+    ia.castShadow = true; ia.receiveShadow = true; ib.receiveShadow = true;
+    ia.frustumCulled = ib.frustumCulled = false;
+    photoBarriersGroup.add(ia, ib);
+  }
+  photoBarriersGroup.visible = showPhotoBarriers;
+}
+
+function scanPhotoBarriers(onlyNearBounds = null) {
+  if (corsBlocked || !neighborhoodLoaded || !houseRecords.length || !photoPixelTiles.size) return;
+  let changed = 0;
+  const maxHouses = Math.min(260, houseRecords.length);
+  for (let i = 0; i < maxHouses; i++) {
+    const h = houseRecords[i];
+    if (onlyNearBounds && (h.cx < onlyNearBounds.a - 14 || h.cx > onlyNearBounds.c + 14 || h.cz < onlyNearBounds.b - 14 || h.cz > onlyNearBounds.d + 14)) continue;
+    const prev = detectedByHouse.get(i);
+    const centerSample = sampleAerialRGB(h.cx, h.cz);
+    if (!centerSample) continue;
+    // Ne ré-analyse pas si la même résolution (ou supérieure) a déjà été analysée !
+    if (prev && prev.quality >= centerSample.z) continue;
+    // Sur un re-scan zoom 19 local, vérifie que la tuile fine couvre bien le centre ou un bord proche
+    if (onlyNearBounds && centerSample.z < 19 && prev) continue;
+    const res = analyzeHouseFromPhotos(h, i);
+    if (res) { detectedByHouse.set(i, res); changed++; }
+  }
+  if (changed > 0) {
+    rebuildPhotoBarriersMeshes();
+    const parts = [];
+    if (photoBarrierStats.hedges) parts.push(photoBarrierStats.hedges + ' haies');
+    if (photoBarrierStats.bushes) parts.push(photoBarrierStats.bushes + ' buissons');
+    const totalFences = photoBarrierStats.fences + photoBarrierStats.woodFences + photoBarrierStats.walls;
+    if (totalFences) parts.push(totalFences + ' clôtures/murets');
+    if (!inInterior && parts.length && !onlyNearBounds) {
+      setStatus(`Photo · ${parts.join(' · ')}`, null, 'ok');
+    }
+  }
+}
+
+function schedulePhotoBarrierScan(bounds = null) {
+  if (corsBlocked) return;
+  if (bounds) {
+    // Re-scan local rapide lorsqu'une tuile fine zoom 19 arrive
+    setTimeout(() => scanPhotoBarriers(bounds), 120);
+    return;
+  }
+  clearTimeout(scanTimer);
+  scanTimer = setTimeout(() => scanPhotoBarriers(null), 950);
+}
+
 // ============================================================
 // 8. VOITURE (PHARES DOUX AU SOL), TRAFIC & PIÉTONS PRUDENTS
 // ============================================================
@@ -4099,16 +4660,26 @@ function loadBasePhotos() {
   const cx = Math.floor((LON + 180) / 360 * n), cy = Math.floor((1 - Math.asinh(Math.tan(la)) / Math.PI) / 2 * n);
   const coin = (x, y) => xz({ lon: x / n * 360 - 180, lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI });
   const r = IS_MOB ? 4 : 5;
+  baseTilesPending = (r * 2 + 1) ** 2;
+  baseTilesLoaded = 0;
   for (let x = cx - r; x <= cx + r; x++) for (let y = cy - r; y <= cy + r; y++) {
     loadAerialTile(18, x, y, t => {
       t.encoding = T.sRGBEncoding; t.anisotropy = IS_MOB ? 4 : 8;
       const [a, b] = coin(x, y), [c, d] = coin(x + 1, y + 1);
+      captureTilePixels(18, x, y, t, a, b, c, d);
       const pm = lambMat(0xffffff, { map: t });
       if (useStencilRiver) applyLandStencil(pm);
       const tile = addMesh(new T.PlaneGeometry(c - a, d - b).rotateX(-Math.PI / 2), pm, (a + c) / 2, 0, (b + d) / 2, photoGroup, false, true);
       tile.renderOrder = -90;
       if (!photoLoaded) { photoLoaded = true; applyGroundMode(); }
-    });
+      baseTilesLoaded++;
+      if (baseTilesLoaded === baseTilesPending) {
+        if (corsBlocked && !inInterior) setStatus(NOM + ' · détection photo indisponible (CORS)', null, 'ok');
+        else scanPhotoBarriers(null);
+      } else if (baseTilesLoaded === 1 || baseTilesLoaded % 10 === 0) {
+        schedulePhotoBarrierScan(null);
+      }
+    }, () => { baseTilesLoaded++; });
   }
 }
 const fineTiles = new Map(); let lastTileKey = '';
@@ -4125,6 +4696,9 @@ function updateFineTiles() {
       if (!fineTiles.has(k)) { t.dispose(); return; }
       t.encoding = T.sRGBEncoding; t.anisotropy = 8;
       const [a, b] = coin(x, y), [c, d] = coin(x + 1, y + 1);
+      if (captureTilePixels(19, x, y, t, a, b, c, d)) {
+        schedulePhotoBarrierScan({ a, b, c, d });
+      }
       const fm = lambMat(0xffffff, { map: t });
       if (useStencilRiver) applyLandStencil(fm);
       const fo = addMesh(new T.PlaneGeometry(c - a, d - b).rotateX(-Math.PI / 2), fm, (a + c) / 2, 0.016, (b + d) / 2, photoGroup, false, true);
@@ -4134,6 +4708,7 @@ function updateFineTiles() {
   }
   for (const [k, o] of fineTiles) if (!wanted.has(k)) {
     if (o) { photoGroup.remove(o); o.geometry.dispose(); o.material.map.dispose(); o.material.dispose(); }
+    photoPixelTiles.delete('19,' + k);
     fineTiles.delete(k);
   }
 }
@@ -4422,6 +4997,7 @@ async function loadNeighborhood() {
   buildRoadSignage(d.elements, roadInfos, railPolys);
   buildMonuments(d.elements, roadInfos, railPolys);
   buildQuaysAndBoats(roadInfos, d.elements);
+  allRoadInfos = roadInfos;
   buildBarriers(d.elements, roadInfos);
   buildHouseDetails(d.elements, roadInfos);
   buildHorizonMarkers();
